@@ -47,14 +47,15 @@ export function validateDirection(direction: SequenceDirection, timedBeatIds: re
   if (!ids.has(direction.mechanismSequenceId)) throw new Error(`Mechanism sequence ${direction.mechanismSequenceId} is not in the direction`);
 }
 
+// Ranges match ObjectPose; strict schemas drop min/max, so they are stated here.
 export const PoseEntry = z.object({
   id: ObjectId,
-  x: z.number(),
-  y: z.number(),
-  width: z.number(),
-  height: z.number(),
-  scale: z.number(),
-  rotate: z.number(),
+  x: z.number().describe("Design x of the object's centre, from -1920 to 3000."),
+  y: z.number().describe("Design y of the object's centre, from -1920 to 3840."),
+  width: z.number().describe("Above 0, at most 4000; objects wider than that use 4000."),
+  height: z.number().describe("Above 0, at most 4000; objects taller than that use 4000."),
+  scale: z.number().describe("Above 0, at most 10."),
+  rotate: z.number().describe("Degrees, from -360 to 360."),
 });
 export type PoseEntry = z.infer<typeof PoseEntry>;
 
@@ -90,7 +91,17 @@ export function poseSet(entries: readonly PoseEntry[], edge = "pose"): PoseSet {
   for (const { id, ...pose } of entries) {
     if (out[id]) throw new Error(`${edge} pose for ${id} appears twice`);
     if (pose.width === 0 && pose.height === 0 && pose.scale === 0) continue;
-    const parsed = ObjectPose.safeParse(pose);
+    // Poses only guide joins between sequences. An oversized backdrop (the first
+    // real hook gave a pan 4000+ wide) is clamped instead of failing a paid attempt.
+    const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : v);
+    const parsed = ObjectPose.safeParse({
+      x: clamp(pose.x, -1920, 3000),
+      y: clamp(pose.y, -1920, 3840),
+      width: pose.width > 0 ? Math.min(pose.width, 4000) : pose.width,
+      height: pose.height > 0 ? Math.min(pose.height, 4000) : pose.height,
+      scale: pose.scale > 0 ? Math.min(pose.scale, 10) : pose.scale,
+      rotate: clamp(pose.rotate, -360, 360),
+    });
     if (!parsed.success) {
       throw new Error(`${edge} pose for ${id}: ${parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`);
     }

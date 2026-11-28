@@ -12,6 +12,8 @@ describe("poseSet", () => {
   it("names the object and edge of an invalid pose", () => {
     expect(() => poseSet([{ id: "hull", ...pose, width: 0 }], "end")).toThrow(/end pose for hull: width/);
     expect(() => poseSet([{ id: "hull", ...pose }, { id: "hull", ...pose }], "start")).toThrow(/start pose for hull appears twice/);
+    // An oversized backdrop is clamped to the pose range rather than failing the attempt.
+    expect(poseSet([{ id: "panSurface", ...pose, width: 5200, x: 4000 }], "start").panSurface).toMatchObject({ width: 4000, x: 3000 });
   });
 });
 

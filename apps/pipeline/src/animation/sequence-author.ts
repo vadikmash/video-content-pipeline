@@ -42,7 +42,8 @@ import { CAPTION_LAYOUT } from "@vcp/renderer/props";
 import { TOOLKIT_VERSION } from "@vcp/renderer/motion-version";
 
 // 2: schema limits as descriptions, absent-pose rule, gap-covering critique frames.
-export const SEQUENCE_PROMPT_VERSION = 2;
+// 3: pose ranges described (and clamped), handoff joins, parts scoped around a pinned sequence.
+export const SEQUENCE_PROMPT_VERSION = 3;
 export const MAX_SEQUENCE_REVISIONS = 2;
 export const AUTHOR_MAX_OUTPUT_TOKENS = 64_000;
 export const MAX_CRITIQUE_FRAMES = 28;
