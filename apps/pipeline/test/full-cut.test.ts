@@ -201,6 +201,16 @@ describe("full cut", () => {
     expect(scoped(before)).toContain("It leads into the accepted sequence for b3, b4, b5");
     const critic = calls.find((c) => c.context?.step === "critique" && (c.context.plan as { mechanism: string }).mechanism.includes("covers only beats b6"));
     expect(critic).toBeDefined();
+    // The joining author sees the pilot's last frame and its source; the critic sees that frame before the draft's own.
+    expect(after.images?.map((i) => i.label)).toEqual([expect.stringMatching(/^accepted neighbour "kernel-pressure-pop", its last frame \(global 715\)/)]);
+    expect(after.user).toContain('Accepted source of "kernel-pressure-pop"');
+    expect(after.user).toContain(kernel.slice(0, 200));
+    expect(before.images?.[0]?.label).toMatch(/its first frame \(global 384\)/);
+    expect(critic!.images![0]!.label).toMatch(/^accepted neighbour "kernel-pressure-pop"/);
+    expect((critic!.context!.handoff as { from: Record<string, unknown> }).from).not.toHaveProperty("source");
+    // The outer sequences join to accepted, non-pinned neighbours through those neighbours' own draft stills.
+    const hook = calls.find((c) => c.context?.step === "author" && (c.context.sequence as { sequenceId: string }).sequenceId === "hook-pan")!;
+    expect(hook.images?.[0]?.label).toMatch(/accepted neighbour "kernel-pressure-pop-b1", its first frame/);
 
     expect(outcome.scenes.every((s) => s.visual.kind === "animationSequence")).toBe(true);
     const ids = outcome.scenes.map((s) => (s.visual as { sequenceId: string }).sequenceId);

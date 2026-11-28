@@ -28,6 +28,7 @@ import {
   plannedSpan,
   type AttemptCheckpoint,
   type Handoff,
+  type HandoffSide,
   type SequenceAuthoringDeps,
   type SequenceAuthoringInput,
   type StepUsage,
@@ -53,6 +54,8 @@ export interface AcceptedSequence {
   value: SequenceManifest;
   pinned: boolean;
   attempts: AttemptCheckpoint[];
+  /** Draft stills of the first and last frame, shown to neighbours that join to it. */
+  boundary: { start?: { frame: number; image: BlobRef }; end?: { frame: number; image: BlobRef } };
 }
 
 export type FullCutOutcome =
@@ -158,13 +161,31 @@ export function dependencies(planned: readonly PlannedSequence[], anchors: Reado
   });
 }
 
-function handoffFor(index: number, planned: readonly PlannedSequence[], accepted: ReadonlyMap<number, AcceptedSequence>): Handoff {
+async function handoffFor(deps: SequenceAuthoringDeps, index: number, planned: readonly PlannedSequence[], accepted: ReadonlyMap<number, AcceptedSequence>): Promise<Handoff> {
+  const side = async (neighbour: AcceptedSequence, edge: "start" | "end"): Promise<HandoffSide> => ({
+    sequenceId: neighbour.sequenceId,
+    poses: neighbour.value.poses[edge],
+    manifestDigest: neighbour.manifest.digest,
+    source: new TextDecoder().decode(await deps.blob.get({ key: neighbour.value.source.key, contentType: "text/plain" })),
+    ...(neighbour.boundary[edge] ? { frame: neighbour.boundary[edge] } : {}),
+  });
   const handoff: Handoff = {};
   const before = accepted.get(index - 1);
   const after = accepted.get(index + 1);
-  if (before) handoff.from = { sequenceId: planned[index - 1]!.sequenceId, poses: before.value.poses.end };
-  if (after) handoff.to = { sequenceId: planned[index + 1]!.sequenceId, poses: after.value.poses.start };
+  if (before) handoff.from = await side(before, "end");
+  if (after) handoff.to = await side(after, "start");
   return handoff;
+}
+
+/** Boundary stills from the accepted attempt's own draft preview (the sampler always includes both ends). */
+function boundaryFromAttempt(checkpoint: AttemptCheckpoint, startFrame: number, endFrame: number): AcceptedSequence["boundary"] {
+  const still = (frame: number) => checkpoint.preview?.frames.find((f) => f.frame === frame);
+  const start = still(startFrame);
+  const end = still(endFrame - 1);
+  return {
+    ...(start ? { start: { frame: start.frame, image: start.blob } } : {}),
+    ...(end ? { end: { frame: end.frame, image: end.blob } } : {}),
+  };
 }
 
 /**
@@ -195,8 +216,26 @@ async function verifyPin(deps: SequenceAuthoringDeps, input: SequenceAuthoringIn
   const bytes = await deps.blob.get({ key: pin.manifest.key, contentType: "application/json" });
   const value = SequenceManifest.parse(JSON.parse(new TextDecoder().decode(bytes)));
   // Throws when the narration timing, beat membership or cue frames changed since the pin was accepted.
-  verifySequenceManifest(value, { projectId: input.projectId, span: plannedSpan(input, sequence), narration: input.narration, fps: input.fps });
-  return { sequenceId: pin.sequenceId, beatIds: pin.beatIds, manifest: { key: pin.manifest.key, digest: pin.manifest.digest }, value, pinned: true, attempts: [] };
+  const span = plannedSpan(input, sequence);
+  verifySequenceManifest(value, { projectId: input.projectId, span, narration: input.narration, fps: input.fps });
+  // Its boundary frames, drafted once through the worker, are what the neighbours join to.
+  await deps.guard?.("preview");
+  const scenes = input.scenes.map((scene) => pin.beatIds.includes(scene.beatId)
+    ? { ...scene, visual: { kind: "animationSequence" as const, sequenceId: pin.sequenceId, manifest: { key: pin.manifest.key, digest: pin.manifest.digest }, description: value.description } }
+    : scene);
+  const preview = await deps.renderer.preview!(deps.renderInput(scenes), { profile: "draft", startFrame: span.startFrame, endFrame: span.endFrame, frames: [span.startFrame, span.endFrame - 1], signal: deps.signal });
+  const still = (frame: number) => preview.frames.find((f) => f.frame === frame);
+  const start = still(span.startFrame);
+  const end = still(span.endFrame - 1);
+  return {
+    sequenceId: pin.sequenceId,
+    beatIds: pin.beatIds,
+    manifest: { key: pin.manifest.key, digest: pin.manifest.digest },
+    value,
+    pinned: true,
+    attempts: [],
+    boundary: { ...(start ? { start: { frame: start.frame, image: start.blob } } : {}), ...(end ? { end: { frame: end.frame, image: end.blob } } : {}) },
+  };
 }
 
 export async function authorFullCut(
@@ -220,7 +259,7 @@ export async function authorFullCut(
     const sequence = planned[index]!;
     const outcome = await authorSequence(deps, input, { ...direction, sequences: planned }, {
       sequenceId: sequence.sequenceId,
-      handoff: handoffFor(index, planned, accepted),
+      handoff: await handoffFor(deps, index, planned, accepted),
     });
     usage.push(...outcome.attempts.flatMap((attempt) => attempt.usage));
     if (outcome.status === "rejected") {
@@ -236,7 +275,15 @@ export async function authorFullCut(
       return;
     }
     const manifest = outcome.checkpoint.manifest!;
-    accepted.set(index, { sequenceId: sequence.sequenceId, beatIds: sequence.beatIds, manifest: manifest.ref, value: manifest.value, pinned: false, attempts: outcome.attempts });
+    accepted.set(index, {
+      sequenceId: sequence.sequenceId,
+      beatIds: sequence.beatIds,
+      manifest: manifest.ref,
+      value: manifest.value,
+      pinned: false,
+      attempts: outcome.attempts,
+      boundary: boundaryFromAttempt(outcome.checkpoint, manifest.value.startFrame, manifest.value.endFrame),
+    });
   };
 
   // Without a pin the mechanism sequence goes first and becomes the anchor.

@@ -42,7 +42,7 @@ import { CAPTION_LAYOUT } from "@vcp/renderer/props";
 import { TOOLKIT_VERSION } from "@vcp/renderer/motion-version";
 
 // 2: schema limits as descriptions, absent-pose rule, gap-covering critique frames.
-// 3: pose ranges described (and clamped), handoff joins, parts scoped around a pinned sequence.
+// 3: pose ranges described (and clamped), handoff joins with the neighbour's source and boundary frame, parts scoped around a pinned sequence.
 export const SEQUENCE_PROMPT_VERSION = 3;
 export const MAX_SEQUENCE_REVISIONS = 2;
 export const AUTHOR_MAX_OUTPUT_TOKENS = 64_000;
@@ -87,10 +87,41 @@ export interface SequenceAuthoringDeps {
   guard?(step: AuthoringStep): Promise<void>;
 }
 
-/** Accepted neighbour poses a sequence must join to. */
+/**
+ * An accepted neighbour a sequence must join to: its boundary poses and, when
+ * available, its accepted source and the actual boundary frame. Poses alone
+ * were not enough: the first real b6 redrew the pilot's puff and hull its own
+ * way, so the join read as a swap.
+ */
+export interface HandoffSide {
+  sequenceId: string;
+  poses: PoseSet;
+  /** Digest of the neighbour's manifest; identifies the neighbour in the attempt digest. */
+  manifestDigest?: string;
+  /** The neighbour's accepted TSX, so continuing objects can reuse its drawing code. */
+  source?: string;
+  /** Draft still of the neighbour's boundary frame (its last frame for `from`, its first for `to`). */
+  frame?: { frame: number; image: BlobRef };
+}
+
 export interface Handoff {
-  from?: { sequenceId: string; poses: PoseSet };
-  to?: { sequenceId: string; poses: PoseSet };
+  from?: HandoffSide;
+  to?: HandoffSide;
+}
+
+/** Stable form of a handoff for digests and model context: no source text or blob keys. */
+function handoffSummary(handoff: Handoff | undefined) {
+  if (!handoff?.from && !handoff?.to) return undefined;
+  const side = (s: HandoffSide | undefined) => s && { sequenceId: s.sequenceId, poses: s.poses, ...(s.manifestDigest ? { manifestDigest: s.manifestDigest } : {}), ...(s.frame ? { boundaryFrame: s.frame.frame } : {}) };
+  return { from: side(handoff.from), to: side(handoff.to) };
+}
+
+/** The neighbours' boundary stills, labelled, for the author and the critic. */
+async function handoffImages(blob: BlobStore, handoff: Handoff | undefined): Promise<PromptImage[]> {
+  const images: PromptImage[] = [];
+  if (handoff?.from?.frame) images.push({ mediaType: "image/jpeg", data: await blob.get(handoff.from.frame.image), label: `accepted neighbour "${handoff.from.sequenceId}", its last frame (global ${handoff.from.frame.frame}): your first frame continues this picture` });
+  if (handoff?.to?.frame) images.push({ mediaType: "image/jpeg", data: await blob.get(handoff.to.frame.image), label: `accepted neighbour "${handoff.to.sequenceId}", its first frame (global ${handoff.to.frame.frame}): your last frame leads into this picture` });
+  return images;
 }
 
 export type AuthoringStep = "direction" | "author" | "compile" | "preview" | "critique";
@@ -254,9 +285,13 @@ export interface AuthorContext {
 
 function handoffText(handoff: Handoff | undefined): string {
   if (!handoff?.from && !handoff?.to) return "";
-  const lines = ["", "", "Joins (the neighbouring sequences are already accepted; context.handoff has their poses in design coordinates)"];
-  if (handoff.from) lines.push(`- Start where "${handoff.from.sequenceId}" ends: at local frame 0, objects that continue are at handoff.from.poses with the same geometry and colours, unless the direction plans a cut.`);
-  if (handoff.to) lines.push(`- End where "${handoff.to.sequenceId}" starts: on the last frame, objects that continue are at handoff.to.poses, so the next sequence picks them up without a jump.`);
+  const lines = ["", "", "Joins (the neighbouring sequences are already accepted; context.handoff has their poses in design coordinates, and the attached images show their boundary frames)"];
+  if (handoff.from) lines.push(`- Start where "${handoff.from.sequenceId}" ends: your local frame 0 must look like its last frame (the image labelled with its name), with the same objects, shapes, colours and positions, unless the direction plans a cut. Change from there.`);
+  if (handoff.to) lines.push(`- End where "${handoff.to.sequenceId}" starts: your last frame must look like its first frame, so it picks up without a jump.`);
+  lines.push("- Draw continuing objects with the neighbour's own drawing code below (copy its constants, paths and helper components and adapt them), not a new design of the same object.");
+  for (const side of [handoff.from, handoff.to]) {
+    if (side?.source) lines.push("", `Accepted source of "${side.sequenceId}":`, "```tsx", side.source, "```");
+  }
   return lines.join("\n");
 }
 
@@ -313,7 +348,7 @@ ${EXAMPLE_SEQUENCE}
       neighbours: direction.sequences.filter((s) => s.sequenceId !== sequence.sequenceId).map((s) => ({ sequenceId: s.sequenceId, beatIds: s.beatIds, mechanism: s.mechanism })),
       beats,
       words: spanWords(input, span),
-      ...(handoff?.from || handoff?.to ? { handoff } : {}),
+      ...(handoffSummary(handoff) ? { handoff: handoffSummary(handoff) } : {}),
     },
   };
 }
@@ -344,7 +379,7 @@ Give one finding per criterion at least (more where useful), each with the exact
 - motion: build-up accumulates over time, the main action is visibly faster, there is an identifiable origin, and follow-through settles; camera moves keep the point of interest.
 - delivery: captions are legible and do not cover key geometry; nothing is cropped or off-canvas that matters. The template times captions to the spoken words, which can start after a beat boundary; do not judge caption timing or wording.
 Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.${handoff?.from || handoff?.to ? `
-Joins: context.handoff has the poses of accepted neighbouring sequences. Under continuity, check that the first frame continues from handoff.from and the last frame leads into handoff.to (same objects, geometry and colours) unless the plan names a cut.` : ""}`,
+Joins: the first image(s), labelled "accepted neighbour", are boundary frames of the accepted neighbouring sequences, not part of this draft. Under continuity, compare them with this draft's first and last frames: the same objects, shapes, colours and positions should carry across the join unless the plan names a cut. Judge the other criteria only on this draft's frames.` : ""}`,
     context: {
       step: "critique",
       claims: input.script.claims,
@@ -353,7 +388,7 @@ Joins: context.handoff has the poses of accepted neighbouring sequences. Under c
       cues: manifest.cues.map((c) => ({ name: c.name, frame: c.frame, word: input.narration.words[c.word]?.text })),
       frames,
       previousFindings,
-      ...(handoff?.from || handoff?.to ? { handoff } : {}),
+      ...(handoffSummary(handoff) ? { handoff: handoffSummary(handoff) } : {}),
     },
   };
 }
@@ -481,7 +516,7 @@ export async function authorSequence(
     sequence,
     span: [span.startFrame, span.endFrame, span.beatIds],
     seed: input.seed,
-    ...(options.handoff?.from || options.handoff?.to ? { handoff: options.handoff } : {}),
+    ...(handoffSummary(options.handoff) ? { handoff: handoffSummary(options.handoff) } : {}),
   }));
   if (!deps.text.capabilities?.images) {
     throw new Error(`${deps.text.id} cannot critique frames: the configured model does not accept image input`);
@@ -572,8 +607,10 @@ async function runAttempt(
       input, direction, sequence, span, handoff,
       previous: previous ? { draft: previous.draft, findings: previous.critique?.findings ?? [], diagnostics: previous.diagnostics } : undefined,
     });
+    const neighbourImages = await handoffImages(deps.blob, handoff);
     draft = await timed(elapsedMs, "author", () => deps.text.generate(SequenceAuthorDraft, {
       ...prompt,
+      ...(neighbourImages.length ? { images: neighbourImages } : {}),
       signal: deps.signal,
       onUsage: (u) => usage.push({ ...u, step: "author", ordinal }),
     }));
@@ -639,11 +676,12 @@ async function runAttempt(
 
   // 4. Framed critique: the critic sees the actual candidate frames on every pass.
   const { labelled, images } = await critiqueImages(deps.blob, span, input.fps, sampled, preview);
+  const neighbourStills = await handoffImages(deps.blob, handoff);
   await deps.guard?.("critique");
   log("critique", "started");
   const critique = await timed(elapsedMs, "critique", () => deps.text.generate(SequenceCritique, {
     ...critiquePrompt({ input, sequence, span, manifest: built.manifest, frames: labelled, previousFindings: previous?.critique?.findings ?? [], handoff }),
-    images,
+    images: [...neighbourStills, ...images],
     signal: deps.signal,
     onUsage: (u) => usage.push({ ...u, step: "critique", ordinal }),
   }));
