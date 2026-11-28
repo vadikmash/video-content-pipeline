@@ -92,4 +92,4 @@ The author dominates: about 8 minutes and $1.10–1.30 per call. A schema repair
 
 ## Next
 
-Run a separately named trial (`a2`) with prompt version 2. The fixes are measured or checked: the output cap, the visible schema limits, the absent-pose rule and the gap-covering critic. That trial is the slice-3 acceptance candidate. Slice 4 (the full cut) waits for an accepted pilot.
+Run a separately named trial (`a2`) with prompt version 2. The fixes are measured or checked: the output cap, the visible schema limits, the absent-pose rule and the gap-covering critic. That trial ran and was accepted at attempt 2 for about $3.00: see [trial a2](popcorn-pilot-a2.md).
