@@ -101,6 +101,11 @@ export interface AuthoringEvent {
   outcome: "started" | "done" | "cached" | "failed";
   elapsedMs?: number;
   detail?: string;
+  /** Draft preview video key, on a finished preview, so editors can watch it while authoring runs. */
+  preview?: string;
+  /** On a finished critique: failed criteria and the critic's summary. */
+  failed?: string[];
+  summary?: string;
 }
 
 export interface StepUsage extends PromptUsage {
@@ -548,8 +553,8 @@ async function runAttempt(
 ): Promise<AttemptCheckpoint> {
   const usage: StepUsage[] = [];
   const elapsedMs: Partial<Record<AuthoringStep, number>> = {};
-  const log = (step: AuthoringStep, outcome: AuthoringEvent["outcome"], detail?: string) =>
-    deps.log?.({ step, sequenceId: sequence.sequenceId, ordinal, outcome, elapsedMs: elapsedMs[step], detail });
+  const log = (step: AuthoringStep, outcome: AuthoringEvent["outcome"], detail?: string, extra: Partial<AuthoringEvent> = {}) =>
+    deps.log?.({ step, sequenceId: sequence.sequenceId, ordinal, outcome, elapsedMs: elapsedMs[step], detail, ...extra });
   const base = { promptVersion: SEQUENCE_PROMPT_VERSION, sequenceId: sequence.sequenceId, ordinal, inputDigest, usage, elapsedMs };
 
   // 1. Author (or reuse the paid draft saved before an infrastructure failure).
@@ -621,7 +626,7 @@ async function runAttempt(
       frames: sampled.map((s) => s.frame),
       signal: deps.signal,
     }));
-    log("preview", "done");
+    log("preview", "done", undefined, { preview: preview.video.key });
   } catch (error) {
     if (!isRepairableWorkerError(error)) throw error;
     const diagnostics = error.diagnostics?.length
@@ -642,7 +647,7 @@ async function runAttempt(
     onUsage: (u) => usage.push({ ...u, step: "critique", ordinal }),
   }));
   const { verdict, failed, missing } = critiqueVerdict(critique);
-  log("critique", "done", verdict);
+  log("critique", "done", verdict, { failed: [...failed, ...missing], summary: critique.summary.slice(0, 400) });
   return {
     ...base,
     draft,

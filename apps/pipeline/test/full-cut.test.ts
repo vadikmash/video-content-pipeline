@@ -195,6 +195,12 @@ describe("full cut", () => {
     const after = calls.find((c) => c.context?.step === "author" && (c.context.sequence as { sequenceId: string }).sequenceId === "kernel-pressure-pop-b6")!;
     expect((after.context!.handoff as { from: { poses: unknown } }).from.poses).toEqual({ kernel: { ...pose, scale: 1.2 } });
     expect(after.user).toContain('Start where "kernel-pressure-pop" ends');
+    // Split-off parts are told what the pinned pilot already shows, so neither the author nor the critic repeats it.
+    const scoped = (c: typeof after) => (c.context!.sequence as { mechanism: string }).mechanism;
+    expect(scoped(after)).toContain("This part covers only beats b6. It follows the accepted sequence for b3, b4, b5, which already shows: pilot.");
+    expect(scoped(before)).toContain("It leads into the accepted sequence for b3, b4, b5");
+    const critic = calls.find((c) => c.context?.step === "critique" && (c.context.plan as { mechanism: string }).mechanism.includes("covers only beats b6"));
+    expect(critic).toBeDefined();
 
     expect(outcome.scenes.every((s) => s.visual.kind === "animationSequence")).toBe(true);
     const ids = outcome.scenes.map((s) => (s.visual as { sequenceId: string }).sequenceId);

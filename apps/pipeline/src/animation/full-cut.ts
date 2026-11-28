@@ -167,6 +167,29 @@ function handoffFor(index: number, planned: readonly PlannedSequence[], accepted
   return handoff;
 }
 
+/**
+ * A sequence split off around a pin inherits the whole directed mechanism. In
+ * the first real full cut, the critic then asked b6 to show the pop again,
+ * although the pinned b3-b5 already shows it. Tell each split-off part which
+ * beats it covers and what the pinned neighbour already shows.
+ */
+export function scopeAroundPins(planned: PlannedSequence[], accepted: ReadonlyMap<number, AcceptedSequence>): void {
+  for (const [index, sequence] of planned.entries()) {
+    if (sequence.pinned) continue;
+    const notes: string[] = [];
+    const before = planned[index - 1];
+    const after = planned[index + 1];
+    if (before?.pinned) notes.push(`It follows the accepted sequence for ${before.beatIds.join(", ")}, which already shows: ${accepted.get(index - 1)?.value.description ?? before.mechanism}. Continue from its end state; do not repeat its events.`);
+    if (after?.pinned) notes.push(`It leads into the accepted sequence for ${after.beatIds.join(", ")}, which will show: ${accepted.get(index + 1)?.value.description ?? after.mechanism}. Set it up; do not show its events early.`);
+    if (!notes.length) continue;
+    planned[index] = {
+      ...sequence,
+      mechanism: `${sequence.mechanism} This part covers only beats ${sequence.beatIds.join(", ")}. ${notes.join(" ")}`,
+      keyCues: sequence.keyCues,
+    };
+  }
+}
+
 async function verifyPin(deps: SequenceAuthoringDeps, input: SequenceAuthoringInput, sequence: PlannedSequence): Promise<AcceptedSequence> {
   const pin = sequence.pinned!;
   const bytes = await deps.blob.get({ key: pin.manifest.key, contentType: "application/json" });
@@ -190,6 +213,7 @@ export async function authorFullCut(
   for (const [index, sequence] of planned.entries()) {
     if (sequence.pinned) accepted.set(index, await verifyPin(deps, input, sequence));
   }
+  scopeAroundPins(planned, accepted);
 
   let rejection: Extract<FullCutOutcome, { status: "rejected" }> | undefined;
   const run = async (index: number) => {

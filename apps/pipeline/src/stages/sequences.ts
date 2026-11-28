@@ -57,8 +57,10 @@ export async function planAuthoredScenes(
     await request.assertOwner();
     if (step === "direction" || step === "author" || step === "critique") await limits.acquire(ctx.ports.TextModel.id);
   };
+  // Writes are queued so events keep their order; the project page reads the latest per sequence.
+  let logged: Promise<void> = Promise.resolve();
   const log = (event: AuthoringEvent) => {
-    void ctx.store.logEvent(ctx.project.id, "animation.step", { attemptId: request.attemptId, ...event }).catch(() => {});
+    logged = logged.then(() => ctx.store.logEvent(ctx.project.id, "animation.step", { attemptId: request.attemptId, ...event })).catch(() => {});
   };
 
   const board = (boardScenes: Scene[]): Storyboard => ({
@@ -95,6 +97,7 @@ export async function planAuthoredScenes(
       signal: controller.signal,
     }, input, { pins: await loadPins({ blob: ctx.ports.BlobStore }, ctx.project.id) });
     const totals = outcome.usage.reduce((t, u) => ({ input: t.input + (u.inputTokens ?? 0), output: t.output + (u.outputTokens ?? 0), calls: t.calls + 1 }), { input: 0, output: 0, calls: 0 });
+    await logged;
     await ctx.store.logEvent(ctx.project.id, "animation.outcome", {
       attemptId: request.attemptId,
       status: outcome.status,
