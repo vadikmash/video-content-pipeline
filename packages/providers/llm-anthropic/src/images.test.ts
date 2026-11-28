@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { PromptUsage } from "@vcp/core";
+import { MAX_PROMPT_IMAGES, type PromptUsage } from "@vcp/core";
 import { create } from "./index";
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -48,7 +48,7 @@ describe("llm-anthropic image prompts", () => {
     const requests = respond([]);
     const model = create({ env: { ANTHROPIC_API_KEY: "test" }, options: {}, blob });
     await expect(model.generate(z.object({}), { kind: "other", user: "x", images: [{ mediaType: "image/png", data: JPEG }] })).rejects.toThrow(/not a valid image\/png/);
-    await expect(model.generate(z.object({}), { kind: "other", user: "x", images: Array.from({ length: 21 }, () => ({ mediaType: "image/jpeg" as const, data: JPEG })) })).rejects.toThrow(/limit is 20/);
+    await expect(model.generate(z.object({}), { kind: "other", user: "x", images: Array.from({ length: MAX_PROMPT_IMAGES + 1 }, () => ({ mediaType: "image/jpeg" as const, data: JPEG })) })).rejects.toThrow(new RegExp(`limit is ${MAX_PROMPT_IMAGES}`));
     expect(requests).toHaveLength(0);
   });
 });

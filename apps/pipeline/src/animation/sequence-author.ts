@@ -4,8 +4,8 @@
  * at most two revisions. Every paid step is checkpointed in the blob store
  * before the loop moves on, so a retry of the same attempt reuses it.
  *
- * Product wiring (storyboard stage, review conversion, DB claims) is slice 4;
- * this module takes its ports explicitly so a trial script and tests can run it.
+ * It takes its ports explicitly so a trial script, the product stages
+ * (`full-cut.ts`) and tests can all run it.
  */
 import {
   CRITIQUE_CRITERIA,
@@ -25,6 +25,7 @@ import {
   type CritiqueFinding,
   type DirectedSequence,
   type Preview,
+  type PoseSet,
   type PromptImage,
   type PromptUsage,
   type RenderInput,
@@ -77,6 +78,18 @@ export interface SequenceAuthoringDeps {
   renderInput(scenes: Scene[]): RenderInput;
   log?(event: AuthoringEvent): void;
   signal?: AbortSignal;
+  /**
+   * Called before every paid or expensive step (direction, author, preview,
+   * critique). Throw to stop: the product uses it to check that the review
+   * request still owns this attempt.
+   */
+  guard?(step: AuthoringStep): Promise<void>;
+}
+
+/** Accepted neighbour poses a sequence must join to. */
+export interface Handoff {
+  from?: { sequenceId: string; poses: PoseSet };
+  to?: { sequenceId: string; poses: PoseSet };
 }
 
 export type AuthoringStep = "direction" | "author" | "compile" | "preview" | "critique";
@@ -230,9 +243,18 @@ export interface AuthorContext {
   sequence: DirectedSequence;
   span: SequenceSpan;
   previous?: { draft: SequenceAuthorDraft; findings: CritiqueFinding[]; diagnostics: string[] };
+  handoff?: Handoff;
 }
 
-export function authorPrompt({ input, direction, sequence, span, previous }: AuthorContext) {
+function handoffText(handoff: Handoff | undefined): string {
+  if (!handoff?.from && !handoff?.to) return "";
+  const lines = ["", "", "Joins (the neighbouring sequences are already accepted; context.handoff has their poses in design coordinates)"];
+  if (handoff.from) lines.push(`- Start where "${handoff.from.sequenceId}" ends: at local frame 0, objects that continue are at handoff.from.poses with the same geometry and colours, unless the direction plans a cut.`);
+  if (handoff.to) lines.push(`- End where "${handoff.to.sequenceId}" starts: on the last frame, objects that continue are at handoff.to.poses, so the next sequence picks them up without a jump.`);
+  return lines.join("\n");
+}
+
+export function authorPrompt({ input, direction, sequence, span, previous, handoff }: AuthorContext) {
   const byBeat = new Map(input.scenes.map((scene) => [scene.beatId, scene]));
   const beats = span.beats.map((beat) => ({
     id: beat.beatId,
@@ -276,7 +298,7 @@ ${TOOLKIT_REFERENCE}
 Example of the module shape (a different topic; do not copy its picture):
 \`\`\`tsx
 ${EXAMPLE_SEQUENCE}
-\`\`\`${revision}`,
+\`\`\`${handoffText(handoff)}${revision}`,
     context: {
       step: "author",
       claims: input.script.claims,
@@ -285,6 +307,7 @@ ${EXAMPLE_SEQUENCE}
       neighbours: direction.sequences.filter((s) => s.sequenceId !== sequence.sequenceId).map((s) => ({ sequenceId: s.sequenceId, beatIds: s.beatIds, mechanism: s.mechanism })),
       beats,
       words: spanWords(input, span),
+      ...(handoff?.from || handoff?.to ? { handoff } : {}),
     },
   };
 }
@@ -298,9 +321,10 @@ export interface CritiqueContext {
   manifest: SequenceManifest;
   frames: { frame: number; timeSec: number; label: string }[];
   previousFindings: CritiqueFinding[];
+  handoff?: Handoff;
 }
 
-export function critiquePrompt({ input, sequence, span, manifest, frames, previousFindings }: CritiqueContext) {
+export function critiquePrompt({ input, sequence, span, manifest, frames, previousFindings, handoff }: CritiqueContext) {
   return {
     kind: "animation" as const,
     system: CRITIC_SYSTEM,
@@ -313,7 +337,8 @@ Give one finding per criterion at least (more where useful), each with the exact
 - continuity: geometry, material identities and developing state carry across the beat boundaries; no blank frames, reset poses or accidental jumps.
 - motion: build-up accumulates over time, the main action is visibly faster, there is an identifiable origin, and follow-through settles; camera moves keep the point of interest.
 - delivery: captions are legible and do not cover key geometry; nothing is cropped or off-canvas that matters. The template times captions to the spoken words, which can start after a beat boundary; do not judge caption timing or wording.
-Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.`,
+Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.${handoff?.from || handoff?.to ? `
+Joins: context.handoff has the poses of accepted neighbouring sequences. Under continuity, check that the first frame continues from handoff.from and the last frame leads into handoff.to (same objects, geometry and colours) unless the plan names a cut.` : ""}`,
     context: {
       step: "critique",
       claims: input.script.claims,
@@ -322,6 +347,7 @@ Pass a criterion only when the frames show it. Do not ask for facts beyond the c
       cues: manifest.cues.map((c) => ({ name: c.name, frame: c.frame, word: input.narration.words[c.word]?.text })),
       frames,
       previousFindings,
+      ...(handoff?.from || handoff?.to ? { handoff } : {}),
     },
   };
 }
@@ -391,6 +417,7 @@ export async function directSequences(deps: SequenceAuthoringDeps, input: Sequen
     return { direction: SequenceDirection.parse(saved.direction), usage: saved.usage, cached: true };
   }
   const usage: StepUsage[] = [];
+  await deps.guard?.("direction");
   const started = Date.now();
   deps.log?.({ step: "direction", outcome: "started" });
   const direction = await deps.text.generate(SequenceDirection, {
@@ -417,6 +444,8 @@ export interface LoopOptions {
   beatIds?: string[];
   sequenceId?: string;
   maxRevisions?: number;
+  /** Poses of accepted neighbours; part of the input digest. */
+  handoff?: Handoff;
 }
 
 /**
@@ -446,6 +475,7 @@ export async function authorSequence(
     sequence,
     span: [span.startFrame, span.endFrame, span.beatIds],
     seed: input.seed,
+    ...(options.handoff?.from || options.handoff?.to ? { handoff: options.handoff } : {}),
   }));
   if (!deps.text.capabilities?.images) {
     throw new Error(`${deps.text.id} cannot critique frames: the configured model does not accept image input`);
@@ -462,7 +492,7 @@ export async function authorSequence(
       if (saved.verdict === "pass") return accepted(input, sequence, saved, attempts);
       continue;
     }
-    const checkpoint = await runAttempt(deps, input, direction, sequence, span, ordinal, inputDigest, attempts.at(-1), `${prefix}${ordinal}-draft.json`);
+    const checkpoint = await runAttempt(deps, input, direction, sequence, span, ordinal, inputDigest, attempts.at(-1), `${prefix}${ordinal}-draft.json`, options.handoff);
     await writeJson(deps.blob, checkpointKey, checkpoint);
     attempts.push(checkpoint);
     if (checkpoint.verdict === "pass") return accepted(input, sequence, checkpoint, attempts);
@@ -514,6 +544,7 @@ async function runAttempt(
   inputDigest: string,
   previous: AttemptCheckpoint | undefined,
   draftKey: string,
+  handoff?: Handoff,
 ): Promise<AttemptCheckpoint> {
   const usage: StepUsage[] = [];
   const elapsedMs: Partial<Record<AuthoringStep, number>> = {};
@@ -529,9 +560,10 @@ async function runAttempt(
     usage.push(...savedDraft.usage);
     log("author", "cached");
   } else {
+    await deps.guard?.("author");
     log("author", "started");
     const prompt = authorPrompt({
-      input, direction, sequence, span,
+      input, direction, sequence, span, handoff,
       previous: previous ? { draft: previous.draft, findings: previous.critique?.findings ?? [], diagnostics: previous.diagnostics } : undefined,
     });
     draft = await timed(elapsedMs, "author", () => deps.text.generate(SequenceAuthorDraft, {
@@ -580,6 +612,7 @@ async function runAttempt(
   const sampled = critiqueFrames(span, built.manifest.cues);
   let preview: Preview;
   try {
+    await deps.guard?.("preview");
     log("preview", "started");
     preview = await timed(elapsedMs, "preview", () => deps.renderer.preview!(deps.renderInput(scenes), {
       profile: "draft",
@@ -600,9 +633,10 @@ async function runAttempt(
 
   // 4. Framed critique: the critic sees the actual candidate frames on every pass.
   const { labelled, images } = await critiqueImages(deps.blob, span, input.fps, sampled, preview);
+  await deps.guard?.("critique");
   log("critique", "started");
   const critique = await timed(elapsedMs, "critique", () => deps.text.generate(SequenceCritique, {
-    ...critiquePrompt({ input, sequence, span, manifest: built.manifest, frames: labelled, previousFindings: previous?.critique?.findings ?? [] }),
+    ...critiquePrompt({ input, sequence, span, manifest: built.manifest, frames: labelled, previousFindings: previous?.critique?.findings ?? [], handoff }),
     images,
     signal: deps.signal,
     onUsage: (u) => usage.push({ ...u, step: "critique", ordinal }),

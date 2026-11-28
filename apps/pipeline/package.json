@@ -29,6 +29,7 @@
     "@remotion/cli": "4.0.540",
     "@vcp/provider-blob-local": "workspace:*",
     "@vcp/provider-fake-publish": "workspace:*",
+    "@vcp/provider-fake-llm": "workspace:*",
     "@vcp/provider-fake-render": "workspace:*",
     "@vcp/provider-llm-anthropic": "workspace:*",
     "@vcp/provider-render-remotion": "workspace:*",

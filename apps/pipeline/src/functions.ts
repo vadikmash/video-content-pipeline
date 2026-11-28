@@ -239,7 +239,9 @@ export const onVideoAnimate = inngest.createFunction(
     concurrency: { limit: 1, key: '"video-render"', scope: "env" },
     onFailure: async ({ event }) => {
       const input = event.data.event.data as { projectId: string; requestId: string };
-      await releaseVideoReview(input.projectId, input.requestId, "Animation failed. Your previous preview is available. Try again.");
+      // A rejected sequence names itself and its failed criteria; other failures keep the generic message.
+      const reason = event.data.error?.message?.startsWith("Animation sequence ") ? ` ${event.data.error.message}` : "";
+      await releaseVideoReview(input.projectId, input.requestId, `Animation failed. Your previous preview is available. Try again.${reason}`.slice(0, 1000));
     },
   },
   async ({ event, step }) => step.run("animate-and-render", async () => {
