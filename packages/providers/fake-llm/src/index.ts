@@ -123,9 +123,104 @@ export function scoreFixture(ctx: Ctx) {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
+// ---------------------------------------------------------------------------
+// Authored sequences: direction, author and critique, keyed by context.step.
+// ---------------------------------------------------------------------------
+
+/** A small trusted module: a drop falls on the first cue and splashes on the second. */
+export const FAKE_SEQUENCE_SOURCE = `
+import { Canvas, cueFrame, ease, settle, tween, type SequenceProps } from "@vcp/motion";
+
+export default function FakeSequence({ frame, fps, cues, style }: SequenceProps) {
+  const start = cueFrame(cues, "begin");
+  const land = cueFrame(cues, "land");
+  const y = tween(frame, [{ frame: start, value: 520 }, { frame: land, value: 900, ease: ease.in() }]);
+  const splash = frame < land ? 0 : settle(frame, { start: land, from: 0, to: 1, fps });
+  const fill = style.palette.subject ?? "#fbbf24";
+  return (
+    <Canvas background={style.palette.background ?? "#0f172a"}>
+      <rect id="ground" x={160} y={1000} width={760} height={16} rx={8} fill="#475569" />
+      <ellipse id="drop" cx={540} cy={y} rx={70 + 60 * splash} ry={90 - 50 * splash} fill={fill} />
+    </Canvas>
+  );
+}
+`;
+
+type StepBeat = { beatId: string };
+
+function directionFixture(ctx: Ctx) {
+  const beats = ((ctx.beats as StepBeat[] | undefined) ?? []).map((b) => b.beatId);
+  // One opening sequence, then the rest as the mechanism, so ordering and joins are exercised.
+  const groups = beats.length > 1 ? [beats.slice(0, 1), beats.slice(1)] : [beats];
+  const sequences = groups.map((beatIds, index) => ({
+    sequenceId: index === 0 && groups.length > 1 ? "opening" : "mechanism",
+    beatIds,
+    mechanism: "A drop falls and splashes on the ground.",
+    objects: [{ id: "drop", role: "the subject" }, { id: "ground", role: "surface" }],
+    framing: "Centred, steady.",
+    transitionIn: index === 0 ? "Opens the video." : "Continuous.",
+    keyCues: [],
+  }));
+  return {
+    styleNotes: "Flat shapes, light from the top left, three depth layers.",
+    set: "Background: vertical gradient #101418 to #1c2430. A flat ground line at y 1500. Light from the top left. Camera fixed at full frame.",
+    palette: [{ name: "background", hex: "#0f172a" }, { name: "subject", hex: "#fbbf24" }],
+    sequences,
+    mechanismSequenceId: sequences.at(-1)!.sequenceId,
+  };
+}
+
+function authorFixture(ctx: Ctx) {
+  const words = (ctx.words as { i: number }[] | undefined) ?? [];
+  const first = words[0]?.i ?? 0;
+  const last = words.at(-1)?.i ?? first;
+  const pose = { x: 540, y: 700, width: 140, height: 180, scale: 1, rotate: 0 };
+  return {
+    description: "A drop falls and splashes on the ground.",
+    cues: [
+      { name: "begin", word: first, edge: "start", offsetFrames: 0 },
+      { name: "land", word: last, edge: "start", offsetFrames: 0 },
+    ],
+    poses: { start: [{ id: "drop", ...pose }], end: [{ id: "drop", ...pose, y: 900 }] },
+    source: FAKE_SEQUENCE_SOURCE,
+    revisionNotes: "",
+    // Revisions may return edits; the fake rewrites the module instead.
+    edits: [],
+  };
+}
+
+const CRITERIA = ["mechanism", "art", "continuity", "motion", "delivery"] as const;
+
+function critiqueFixture(ctx: Ctx) {
+  const frames = (ctx.frames as { frame: number }[] | undefined) ?? [];
+  const frame = frames[0]?.frame ?? 0;
+  return {
+    findings: CRITERIA.map((criterion) => ({ criterion, frame, observed: "fake-llm: looks right.", change: "", verdict: "pass" })),
+    summary: "fake-llm: every criterion passes.",
+  };
+}
+
 export function fixtureFor(prompt: Prompt): unknown {
   const ctx = prompt.context ?? {};
   switch (prompt.kind) {
+    case "animation":
+      if (ctx.step === "direction") return directionFixture(ctx);
+      if (ctx.step === "author") return authorFixture(ctx);
+      if (ctx.step === "critique") return critiqueFixture(ctx);
+      return { scenes: (ctx.beats as { beatId: string; words: { index: number }[] }[]).map(beat => ({
+        beatId: beat.beatId,
+        animation: {
+          description: "An illustrated object moves with the narration",
+          nodes: [
+            { id: "body", parentId: null, x: 540, y: 760, fill: "#fbbf24", stroke: "#fff3d6", strokeWidth: 5, shape: { kind: "ellipse", rx: 220, ry: 300 } },
+            { id: "water", parentId: null, x: 540, y: 760, fill: "#63c6ff", stroke: "none", strokeWidth: 0, shape: { kind: "ellipse", rx: 55, ry: 75 } },
+          ],
+          tracks: [{ nodeId: "water", property: "y", keyframes: [
+            { word: beat.words[0]!.index, edge: "start", value: 60 },
+            { word: beat.words[beat.words.length - 1]!.index, edge: "end", value: -100 },
+          ] }],
+        },
+      })) };
     case "brief":
       return briefFixture(ctx);
     case "script":
@@ -142,6 +237,8 @@ export function fixtureFor(prompt: Prompt): unknown {
 export function create(_ctx: ProviderContext): TextModel {
   return {
     id: manifest.id,
+    // Accepts (and ignores) frame images, so the sequence critique loop runs on fakes.
+    capabilities: { images: true, model: "fake-llm" },
     async generate<T>(schema: ZodType<T>, prompt: Prompt): Promise<T> {
       return schema.parse(fixtureFor(prompt));
     },

@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     "./props": "./src/props.ts",
-    "./entry": "./src/index.ts"
+    "./entry": "./src/index.ts",
+    "./motion": "./src/motion/index.tsx",
+    "./motion-version": "./src/motion/version.ts"
   },
   "scripts": {
     "studio": "remotion studio src/index.ts",
@@ -14,6 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@vcp/core": "workspace:*",
     "@fontsource/inter": "5.2.8",
     "@remotion/cli": "4.0.540",
     "@remotion/fonts": "4.0.540",

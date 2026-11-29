@@ -22,7 +22,14 @@ export const render = defineStage({
   },
 });
 
-export async function renderStoryboard({ ports, store, project, idea }: StageCtx, board: Storyboard) {
+export async function renderStoryboard(ctx: StageCtx, board: Storyboard) {
+  const input = await buildRenderInput(ctx, board);
+  await limits.acquire(ctx.ports.Renderer.id);
+  return ctx.ports.Renderer.render(input);
+}
+
+/** The render input for a storyboard; authoring previews and the final render share it. */
+export async function buildRenderInput({ store, project, idea }: StageCtx, board: Storyboard): Promise<RenderInput> {
   const narration = await store.latestNarration(project.id);
   const script = narration ? await store.getScript(narration.scriptId) : undefined;
   const brief = await store.latestBrief(project.id);
@@ -46,7 +53,5 @@ export async function renderStoryboard({ ports, store, project, idea }: StageCtx
     sources: brief?.sources ?? [],
     projectId: project.id,
   };
-
-  await limits.acquire(ports.Renderer.id);
-  return ports.Renderer.render(input);
+  return input;
 }
