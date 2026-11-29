@@ -1,5 +1,5 @@
 {
-  "id": "86a9c88e-8443-41c7-b3b3-3c6625909931",
+  "id": "94ba2a3e-e7a3-4e70-b913-475c30153683",
   "prevId": "32de7674-25a6-42af-9d36-0850ba60b12d",
   "version": "7",
   "dialect": "postgresql",
@@ -356,12 +356,6 @@
           "notNull": true,
           "default": "'new'"
         },
-        "dedupe_key": {
-          "name": "dedupe_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -397,21 +391,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ideas_dedupe_key_idx": {
-          "name": "ideas_dedupe_key_idx",
-          "columns": [
-            {
-              "expression": "dedupe_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -567,6 +546,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "visual_mode": {
+          "name": "visual_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'mixed'"
         },
         "run_id": {
           "name": "run_id",

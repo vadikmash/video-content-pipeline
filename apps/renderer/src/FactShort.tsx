@@ -15,6 +15,7 @@ import { captionChunks, captionLines, chunkAt } from "./captions";
 import { CAPTION_FONT, captionFontReady } from "./fonts";
 import { visualTimeline, visualSequences } from "./visual-timeline";
 import { ProcessVisual } from "./ProcessVisual";
+import { VectorScene } from "./VectorScene";
 import { musicVolume, speechSpans } from "./music";
 import { CAPTION_LAYOUT, type FactShortProps, type SceneProp, type WordProp } from "./props";
 
@@ -62,7 +63,7 @@ export const FactShort: React.FC<FactShortProps> = (props) => {
           durationInFrames={end - start}
           name={`${beatId}:${scene.kind}`}
         >
-          <Scene scene={scene} />
+          <Scene scene={scene} startFrame={start} />
         </Sequence>
       ))}
 
@@ -72,10 +73,13 @@ export const FactShort: React.FC<FactShortProps> = (props) => {
 };
 
 
-const Scene: React.FC<{ scene: SceneProp }> = ({ scene }) => {
+const Scene: React.FC<{ scene: SceneProp; startFrame: number }> = ({ scene, startFrame }) => {
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
   const asset = scene.asset;
+
+  if (scene.sequence) return <AuthoredSequence sequence={scene.sequence} startFrame={startFrame} />;
+  if (scene.animation) return <VectorScene plan={scene.animation} sceneStart={startFrame / fps} />;
 
   if (asset?.kind === "video") {
     const lastFrame = asset.durationSec === undefined ? null : Math.max(0, Math.floor(asset.durationSec * fps) - 1);
@@ -102,6 +106,21 @@ const Scene: React.FC<{ scene: SceneProp }> = ({ scene }) => {
 
   if (scene.diagram) return <ProcessVisual diagram={scene.diagram} />;
   return <Backdrop />;
+};
+
+/**
+ * Plays a verified, visual-only intermediate rendered from an authored sequence.
+ * Its frame 0 is the manifest's global start frame, so local frames map 1:1.
+ */
+const AuthoredSequence: React.FC<{ sequence: NonNullable<SceneProp["sequence"]>; startFrame: number }> = ({ sequence, startFrame }) => {
+  const frame = useCurrentFrame();
+  const offset = Math.max(0, startFrame - sequence.startFrame);
+  const lastFrame = sequence.endFrame - sequence.startFrame - 1;
+  const video = (
+    <OffthreadVideo src={sequence.url} muted trimBefore={offset || undefined} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+  );
+  // Hold the last authored frame if the timeline ever runs past the intermediate.
+  return frame + offset > lastFrame ? <Freeze frame={Math.max(0, lastFrame - offset)}>{video}</Freeze> : video;
 };
 
 /** Animated editorial texture when the storyboard has no usable media. */
