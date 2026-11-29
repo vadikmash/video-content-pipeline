@@ -25,13 +25,15 @@ describe.skipIf(!enabled)("golden e2e with real Remotion render", () => {
       for (const stage of WORK_STAGES.slice(0, 6)) await runStage(stage, animated.project.id, animated.deps);
       const board = await animated.store.latestStoryboard(animated.project.id);
       const render = await animated.store.latestRender(animated.project.id);
-      expect(board!.scenes.every(scene => scene.visual.kind === "animation")).toBe(true);
+      // Authored by the fake model, rendered through the isolated sequence worker (needs Docker and `pnpm animation-worker:build`).
+      expect(board!.scenes.filter(scene => scene.end > scene.start).every(scene => scene.visual.kind === "animationSequence")).toBe(true);
+      expect(render!.width).toBe(1080);
       expect(animated.store.assets.size).toBe(0);
       expect(statSync(path.join(animated.dir, render!.blob.key)).size).toBeGreaterThan(10_000);
     } finally {
       animated.cleanup();
     }
-  }, 240_000);
+  }, 900_000);
 
   it("produces an MP4 and a thumbnail, then publishes through the fake publisher", async () => {
     const { project, store, deps } = world;

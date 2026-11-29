@@ -9,6 +9,7 @@ import {
   latestScript,
   latestStoryboard,
   latestUpload,
+  listEvents,
   listStages,
 } from "@vcp/db";
 import { notFound } from "next/navigation";
@@ -84,7 +85,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const project = await getProject(id);
   if (!project) notFound();
 
-  const [idea, stageRows, brief, script, narration, storyboard, render, upload] = await Promise.all([
+  const [idea, stageRows, brief, script, narration, storyboard, render, upload, events] = await Promise.all([
     getIdea(project.ideaId),
     listStages(id),
     latestBrief(id),
@@ -93,7 +94,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     latestStoryboard(id),
     latestRender(id),
     latestUpload(id),
+    project.visualMode === "animated" ? listEvents(id) : Promise.resolve([]),
   ]);
+  const animation = animationProgress(events);
   const artifacts: Artifacts = { brief, script, narration, storyboard, render, upload };
   const assetIds = storyboard?.scenes.map((s) => s.assetId).filter((x): x is string => Boolean(x)) ?? [];
   const assets = new Map((await getAssets(assetIds)).map((a) => [a.id, a]));
@@ -308,6 +311,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           {gate === "approve-video" && videoReview?.status === "running" ? (
             <Notice tone="running" title="Updating video review" />
           ) : null}
+          {animation ? <AnimationPanel progress={animation} running={(gate === "approve-video" && videoReview?.status === "running") || runs.find((r) => r.key === "storyboard")?.status === "running"} /> : null}
           {gate === "approve-video" && videoReview?.error ? (
             <Notice tone="failed" title="Video review update failed">{videoReview.error}</Notice>
           ) : null}
@@ -427,6 +431,7 @@ function visualText(scene: Scene, script?: Script): string {
   if (v.kind === "stock") return v.query;
   if (v.kind === "still" || v.kind === "clip") return v.prompt;
   if (v.kind === "animation") return v.plan.description;
+  if (v.kind === "animationSequence") return `${v.sequenceId}: ${v.description}`;
   if (v.kind === "type") {
     const text =
       scene.beatId === "hook"
@@ -541,4 +546,95 @@ function uploadMeta(upload: Upload): MetaItem[] {
     },
   );
   return items;
+}
+
+// ---------------------------------------------------------------------------
+// Authored animation progress, from the pipeline's animation.* events
+// ---------------------------------------------------------------------------
+
+interface SequenceProgress {
+  sequenceId: string;
+  ordinal: number;
+  step: string;
+  outcome: string;
+  verdict?: string;
+  failed?: string[];
+  summary?: string;
+  preview?: string;
+}
+
+interface AnimationProgress {
+  attemptId: string;
+  startedAt: Date;
+  sequences: SequenceProgress[];
+  outcome?: { status: string; sequenceId?: string; failedCriteria?: string[]; usage?: { input: number; output: number; calls: number } };
+}
+
+type EventRow = { type: string; payload: unknown; createdAt: Date };
+
+/** The latest attempt's state per sequence: newest step, last critique and last draft preview. */
+function animationProgress(rows: EventRow[]): AnimationProgress | undefined {
+  const ours = rows.filter((row) => row.type === "animation.step" || row.type === "animation.outcome");
+  const attemptId = (ours[0]?.payload as { attemptId?: string } | undefined)?.attemptId;
+  if (!attemptId) return undefined;
+  const attempt = ours.filter((row) => (row.payload as { attemptId?: string }).attemptId === attemptId).reverse();
+  const sequences = new Map<string, SequenceProgress>();
+  let outcome: AnimationProgress["outcome"];
+  for (const row of attempt) {
+    const p = row.payload as Record<string, unknown>;
+    if (row.type === "animation.outcome") {
+      outcome = p as AnimationProgress["outcome"];
+      continue;
+    }
+    const sequenceId = typeof p.sequenceId === "string" ? p.sequenceId : undefined;
+    if (!sequenceId) continue;
+    const prev = sequences.get(sequenceId);
+    const next: SequenceProgress = { ...prev, sequenceId, ordinal: Number(p.ordinal ?? 0), step: String(p.step), outcome: String(p.outcome) };
+    if (p.step === "critique" && (p.outcome === "done" || p.outcome === "cached")) {
+      next.verdict = String(p.detail ?? "");
+      next.failed = Array.isArray(p.failed) ? (p.failed as string[]) : undefined;
+      next.summary = typeof p.summary === "string" ? p.summary : undefined;
+    }
+    if (typeof p.preview === "string") next.preview = p.preview;
+    sequences.set(sequenceId, next);
+  }
+  return { attemptId, startedAt: attempt[0]!.createdAt, sequences: [...sequences.values()], outcome };
+}
+
+function sequenceStatus(s: SequenceProgress, running: boolean): string {
+  if (s.verdict === "pass") return "accepted";
+  if (s.step === "critique" && s.verdict === "revise") return running ? `revising (attempt ${s.ordinal + 2})` : "not accepted";
+  if (s.outcome === "failed") return `${s.step} failed`;
+  return `attempt ${s.ordinal + 1}: ${s.step}${s.outcome === "started" ? "…" : ""}`;
+}
+
+function AnimationPanel({ progress, running }: { progress: AnimationProgress; running: boolean }) {
+  const { outcome } = progress;
+  const meta = outcome
+    ? `${outcome.status} · ${outcome.usage ? `${outcome.usage.calls} calls · ${Math.round(outcome.usage.input / 1000)}K in / ${Math.round(outcome.usage.output / 1000)}K out` : ""}`
+    : running ? "authoring" : "stopped";
+  return (
+    <Panel title="Animation" meta={meta} collapsible defaultOpen={running || outcome?.status === "rejected"}>
+      <p className="vcp-mono vcp-faint">attempt {progress.attemptId.slice(0, 8)} · started {absoluteTime(progress.startedAt.toISOString())}</p>
+      {progress.sequences.length ? (
+        <div className="vcp-sb">
+        <table className="vcp-sb-table">
+          <thead>
+            <tr><th>Sequence</th><th>Status</th><th>Latest critique</th><th>Draft</th></tr>
+          </thead>
+          <tbody>
+            {progress.sequences.map((s) => (
+              <tr key={s.sequenceId}>
+                <td className="vcp-mono">{s.sequenceId}</td>
+                <td>{sequenceStatus(s, running)}</td>
+                <td>{s.summary ? `${s.failed?.length ? `failed: ${s.failed.join(", ")}. ` : ""}${s.summary}` : "—"}</td>
+                <td>{s.preview ? <a href={blobUrl(s.preview)} target="_blank" rel="noreferrer">Watch draft</a> : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      ) : <p className="vcp-faint">Planning sequences…</p>}
+    </Panel>
+  );
 }

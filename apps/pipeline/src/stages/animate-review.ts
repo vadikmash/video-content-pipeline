@@ -9,9 +9,9 @@ import {
 } from "@vcp/db";
 import { registry } from "@vcp/providers";
 import { dbStore } from "../store/db";
-import { planAnimatedScenes } from "./animation";
 import { StageError, loadStageCtx } from "./context";
 import { renderStoryboard } from "./render";
+import { planAuthoredScenes } from "./sequences";
 import { beatTimings } from "./storyboard";
 
 export async function animateReviewedVideo({
@@ -56,12 +56,20 @@ export async function animateReviewedVideo({
     );
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    const scenes = await planAnimatedScenes(
+    const scenes = await planAuthoredScenes(
       ctx,
       beatTimings(script, narration.words),
       narration,
       script,
-      requestId,
+      {
+        attemptId: requestId,
+        assertOwner: async () => {
+          const current = await dbStore.getStage(projectId, "approve-video");
+          if (current?.status !== "running" || current.artifactId !== requestId) {
+            throw new StageError("Animation request is no longer current", false);
+          }
+        },
+      },
     );
     board = {
       id: requestId,
