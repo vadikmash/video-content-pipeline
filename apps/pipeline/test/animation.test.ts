@@ -30,7 +30,7 @@ describe("fully animated production", () => {
     expect((await runStage(storyboard, world.project.id, world.deps)).skipped).toBe(true);
   });
 
-  it("reuses the attempt's checkpoints and stops an obsolete request before model calls", async () => {
+  it("reuses accepted work across requests and stops an obsolete request before model calls", async () => {
     await world.store.updateProject(world.project.id, { visualMode: "animated" });
     for (const stage of WORK_STAGES.slice(0, 4)) await runStage(stage, world.project.id, world.deps);
     const narration = (await world.store.latestNarration(world.project.id))!;
@@ -40,6 +40,9 @@ describe("fully animated production", () => {
     const timings = beatTimings(script, narration.words);
     const owner = { attemptId: storyboardAttemptId(narration.id), assertOwner: async () => {} };
     await planAuthoredScenes(ctx, timings, narration, script, owner);
+    expect(generate).not.toHaveBeenCalled();
+    // A new review request with the same inputs reuses the direction and the accepted sequences.
+    await planAuthoredScenes(ctx, timings, narration, script, { attemptId: "new-request", assertOwner: async () => {} });
     expect(generate).not.toHaveBeenCalled();
     await expect(planAuthoredScenes(ctx, timings, narration, script, {
       attemptId: "obsolete-request",

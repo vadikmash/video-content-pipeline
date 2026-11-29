@@ -27,6 +27,11 @@ export type DirectedSequence = z.infer<typeof DirectedSequence>;
 export const SequenceDirection = z.object({
   styleNotes: z.string().min(1).max(600).describe("At most 600 characters."),
   palette: z.array(z.object({ name: ColorName, hex: z.string().regex(/^#[0-9a-fA-F]{6}$/).describe("#rrggbb") })).min(2).max(16).describe("2 to 16 colors."),
+  /**
+   * The set every sequence shares unless a cut is planned. Without it each
+   * sequence drew its own backdrop, and the background changed at a join.
+   */
+  set: z.string().min(1).max(500).describe("At most 500 characters. The background (exact hex colours and gradient direction), the ground or surface and fixed props, the light direction, and the baseline camera framing that every sequence keeps."),
   sequences: z.array(DirectedSequence).min(1).max(12),
   /** The sequence that defines the mechanism; authored first. */
   mechanismSequenceId: SequenceId,

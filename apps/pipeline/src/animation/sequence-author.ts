@@ -36,17 +36,23 @@ import {
   type TextModel,
   type Word,
 } from "@vcp/core";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { WORKER_VERSION } from "@vcp/animation-worker/job";
+import { backdropColour, backdropDiffers, extractStill, frameDiffs, hex, motionSamples } from "./frame-analysis";
 import { EXAMPLE_SEQUENCE, REFERENCE_VERSION, TOOLKIT_REFERENCE } from "@vcp/animation-worker/reference";
 import { CAPTION_LAYOUT } from "@vcp/renderer/props";
 import { TOOLKIT_VERSION } from "@vcp/renderer/motion-version";
 
 // 2: schema limits as descriptions, absent-pose rule, gap-covering critique frames.
 // 3: pose ranges described (and clamped), handoff joins with the neighbour's source and boundary frame, parts scoped around a pinned sequence.
-export const SEQUENCE_PROMPT_VERSION = 3;
+// 4: a shared set in the direction, measured backdrop at joins, extra critique frames in fast change.
+export const SEQUENCE_PROMPT_VERSION = 4;
 export const MAX_SEQUENCE_REVISIONS = 2;
 export const AUTHOR_MAX_OUTPUT_TOKENS = 64_000;
-export const MAX_CRITIQUE_FRAMES = 28;
+/** Planned critique frames. With MAX_MOTION_FRAMES and two neighbour stills this stays within MAX_PROMPT_IMAGES. */
+export const MAX_CRITIQUE_FRAMES = 24;
 /** Longest stretch, in frames (0.8 s at 30 fps), the critic may go without a sample. */
 export const MAX_CRITIQUE_GAP = 24;
 
@@ -174,6 +180,20 @@ function attemptPrefix(projectId: string, attemptId: string): string {
   return `${sequencePrefix(projectId)}attempts/${attemptId}/`;
 }
 
+/**
+ * Project-level caches, shared by every attempt on the project. Keyed by the
+ * input digest, which leaves out the attempt id, so a new review request reuses
+ * the direction and every sequence already accepted for unchanged inputs.
+ * Before these existed, each rerun re-authored sequences that had passed.
+ */
+function directionCacheKey(projectId: string, digest: string): string {
+  return `${sequencePrefix(projectId)}directions/${digest}.json`;
+}
+
+export function acceptedCacheKey(projectId: string, inputDigest: string): string {
+  return `${sequencePrefix(projectId)}accepted/${inputDigest}.json`;
+}
+
 async function readJson<T>(blob: BlobStore, key: string): Promise<T | undefined> {
   try {
     return JSON.parse(new TextDecoder().decode(await blob.get({ key, contentType: "application/json" }))) as T;
@@ -260,6 +280,7 @@ Rules
 - For each sequence say what the mechanism is, how framing and scale change, and how it starts relative to the previous one (continuous, or a planned cut and its purpose).
 - keyCues are the spoken words that motion must land on.
 - Choose one palette (named hex colors, including "background") and short style notes covering silhouette, light direction and three depth layers.
+- Define the set every sequence shares: the background (exact hex colours and gradient direction), the ground or surface and fixed props, the light direction and the baseline camera framing. Sequences keep it unless a planned cut gives a reason to change it.
 - mechanismSequenceId is the sequence that shows the core physical change; it is authored first.
 
 Title: ${input.title}`,
@@ -328,6 +349,10 @@ Return
 - source: the complete module.
 - description: one sentence for editors.
 
+Set (shared by every sequence; do not redesign it)
+${direction.set}
+- Draw the background exactly as the set describes, as the bottom layer, outside any camera transform, so it is identical at every join. Keep the ground and fixed props at the same size unless the whole world moves under one camera transform.
+
 Picture
 - Show the mechanism so it reads with captions hidden: a recognizable silhouette, materials distinguishable by shape and position, and framing that moves attention to the active material.
 - Motion: build up gradually, make the main action perceptibly faster, then follow through and settle. Keep one clock and stable object coordinates across the internal beat boundaries.
@@ -344,6 +369,7 @@ ${EXAMPLE_SEQUENCE}
       step: "author",
       claims: input.script.claims,
       style: { notes: direction.styleNotes, palette: direction.palette },
+      set: direction.set,
       sequence,
       neighbours: direction.sequences.filter((s) => s.sequenceId !== sequence.sequenceId).map((s) => ({ sequenceId: s.sequenceId, beatIds: s.beatIds, mechanism: s.mechanism })),
       beats,
@@ -363,27 +389,29 @@ export interface CritiqueContext {
   frames: { frame: number; timeSec: number; label: string }[];
   previousFindings: CritiqueFinding[];
   handoff?: Handoff;
+  /** The direction's shared set. */
+  set?: string;
 }
 
-export function critiquePrompt({ input, sequence, span, manifest, frames, previousFindings, handoff }: CritiqueContext) {
+export function critiquePrompt({ input, sequence, span, manifest, frames, previousFindings, handoff, set }: CritiqueContext) {
   return {
     kind: "animation" as const,
     system: CRITIC_SYSTEM,
     user: `The images are draft frames (540x960, captions drawn by the template) from sequence "${sequence.sequenceId}", global frames ${span.startFrame}-${span.endFrame - 1}, in time order. Each is labelled with its global frame, time, beat and the cue it samples.
-They sample cue onsets, both sides of each internal beat boundary, points in between so that no stretch longer than ${(MAX_CRITIQUE_GAP / input.fps).toFixed(1)}s goes unseen, and follow-through a few frames after cues. Judge motion from what changes between consecutive frames; a run of samples where nothing changes is a hold, which needs a purpose.
+They sample cue onsets, both sides of each internal beat boundary, points in between so that no stretch longer than ${(MAX_CRITIQUE_GAP / input.fps).toFixed(1)}s goes unseen, follow-through a few frames after cues, and frames labelled "fast change" in the middle of the fastest change between other samples. Judge motion from what changes between consecutive frames; a run of samples where nothing changes is a hold, which needs a purpose.
 
 Give one finding per criterion at least (more where useful), each with the exact global frame it refers to, what you observe, the concrete change you want (empty when it passes), and pass or revise:
 - mechanism: with captions ignored, the physical steps in the plan are distinguishable in order, and each happens at its cue.
 - art: the subject reads as itself at phone size; materials stay distinguishable by shape and position; clear silhouette and depth; framing directs attention to the active material.
-- continuity: geometry, material identities and developing state carry across the beat boundaries; no blank frames, reset poses or accidental jumps.
+- continuity: geometry, material identities and developing state carry across the beat boundaries; no blank frames, reset poses or accidental jumps. The background and the shared set stay the same, and fixed props keep their size unless the whole picture moves together.
 - motion: build-up accumulates over time, the main action is visibly faster, there is an identifiable origin, and follow-through settles; camera moves keep the point of interest.
 - delivery: captions are legible and do not cover key geometry; nothing is cropped or off-canvas that matters. The template times captions to the spoken words, which can start after a beat boundary; do not judge caption timing or wording.
 Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.${handoff?.from || handoff?.to ? `
-Joins: the first image(s), labelled "accepted neighbour", are boundary frames of the accepted neighbouring sequences, not part of this draft. Under continuity, compare them with this draft's first and last frames: the same objects, shapes, colours and positions should carry across the join unless the plan names a cut. Judge the other criteria only on this draft's frames.` : ""}`,
+Joins: the first image(s), labelled "accepted neighbour", are boundary frames of the accepted neighbouring sequences, not part of this draft. Under continuity, compare them with this draft's first and last frames: the same background, objects, shapes, colours and positions should carry across the join unless the plan names a cut. Judge the other criteria only on this draft's frames.` : ""}`,
     context: {
       step: "critique",
       claims: input.script.claims,
-      plan: { mechanism: sequence.mechanism, framing: sequence.framing, keyCues: sequence.keyCues },
+      plan: { mechanism: sequence.mechanism, framing: sequence.framing, keyCues: sequence.keyCues, ...(set ? { set } : {}) },
       beats: span.beats.map((b) => ({ id: b.beatId, startFrame: b.start, endFrame: b.end, text: beatText(input.script, b.beatId) })),
       cues: manifest.cues.map((c) => ({ name: c.name, frame: c.frame, word: input.narration.words[c.word]?.text })),
       frames,
@@ -452,10 +480,16 @@ function beatOf(span: SequenceSpan, frame: number): string {
 export async function directSequences(deps: SequenceAuthoringDeps, input: SequenceAuthoringInput): Promise<{ direction: SequenceDirection; usage: StepUsage[]; cached: boolean }> {
   const key = `${attemptPrefix(input.projectId, input.attemptId)}direction.json`;
   const digest = directionDigest(deps.text, input);
-  const saved = await readJson<{ digest: string; direction: SequenceDirection; usage: StepUsage[] }>(deps.blob, key);
-  if (saved?.digest === digest) {
-    deps.log?.({ step: "direction", outcome: "cached" });
-    return { direction: SequenceDirection.parse(saved.direction), usage: saved.usage, cached: true };
+  const shared = directionCacheKey(input.projectId, digest);
+  for (const candidate of [key, shared]) {
+    const saved = await readJson<{ digest: string; direction: SequenceDirection; usage: StepUsage[] }>(deps.blob, candidate);
+    const parsed = saved?.digest === digest ? SequenceDirection.safeParse(saved.direction) : undefined;
+    if (parsed?.success) {
+      deps.log?.({ step: "direction", outcome: "cached" });
+      if (candidate !== key) await writeJson(deps.blob, key, saved);
+      // Usage was paid by the attempt that made it.
+      return { direction: parsed.data, usage: candidate === key ? saved!.usage : [], cached: true };
+    }
   }
   const usage: StepUsage[] = [];
   await deps.guard?.("direction");
@@ -468,6 +502,7 @@ export async function directSequences(deps: SequenceAuthoringDeps, input: Sequen
   });
   validateDirection(direction, timedBeats(input).map((beat) => beat.beatId));
   await writeJson(deps.blob, key, { digest, direction, usage });
+  await writeJson(deps.blob, shared, { digest, direction, usage });
   deps.log?.({ step: "direction", outcome: "done", elapsedMs: Date.now() - started });
   return { direction, usage, cached: false };
 }
@@ -523,20 +558,32 @@ export async function authorSequence(
   }
   if (!deps.renderer.preview) throw new Error(`${deps.renderer.id} cannot render previews`);
 
+  // Accepted earlier for the same inputs, possibly by another review request.
+  const reused = await readJson<{ checkpoint: AttemptCheckpoint }>(deps.blob, acceptedCacheKey(input.projectId, inputDigest));
+  if (reused?.checkpoint?.verdict === "pass" && reused.checkpoint.inputDigest === inputDigest && reused.checkpoint.manifest) {
+    deps.log?.({ step: "critique", sequenceId: sequence.sequenceId, ordinal: reused.checkpoint.ordinal, outcome: "cached", detail: "pass (accepted earlier)" });
+    // Its usage was paid by the attempt that accepted it.
+    return accepted(input, sequence, reused.checkpoint, [{ ...reused.checkpoint, usage: [] }]);
+  }
+
   const attempts: AttemptCheckpoint[] = [];
+  const accept = async (checkpoint: AttemptCheckpoint) => {
+    await writeJson(deps.blob, acceptedCacheKey(input.projectId, inputDigest), { checkpoint });
+    return accepted(input, sequence, checkpoint, attempts);
+  };
   for (let ordinal = 0; ordinal <= maxRevisions; ordinal++) {
     const checkpointKey = `${prefix}${ordinal}.json`;
     const saved = await readJson<AttemptCheckpoint>(deps.blob, checkpointKey);
     if (saved && saved.inputDigest === inputDigest && saved.promptVersion === SEQUENCE_PROMPT_VERSION) {
       deps.log?.({ step: "critique", sequenceId: sequence.sequenceId, ordinal, outcome: "cached", detail: saved.verdict });
       attempts.push(saved);
-      if (saved.verdict === "pass") return accepted(input, sequence, saved, attempts);
+      if (saved.verdict === "pass") return accept(saved);
       continue;
     }
     const checkpoint = await runAttempt(deps, input, direction, sequence, span, ordinal, inputDigest, attempts.at(-1), `${prefix}${ordinal}-draft.json`, options.handoff);
     await writeJson(deps.blob, checkpointKey, checkpoint);
     attempts.push(checkpoint);
-    if (checkpoint.verdict === "pass") return accepted(input, sequence, checkpoint, attempts);
+    if (checkpoint.verdict === "pass") return accept(checkpoint);
   }
   return { status: "rejected", sequenceId: sequence.sequenceId, attempts, failedCriteria: attempts.at(-1)?.failedCriteria ?? [] };
 }
@@ -652,7 +699,7 @@ async function runAttempt(
   const scenes = input.scenes.map((scene) => sequence.beatIds.includes(scene.beatId)
     ? { ...scene, visual: { kind: "animationSequence" as const, sequenceId: sequence.sequenceId, manifest: built.manifestRef, description: draft.description } }
     : scene);
-  const sampled = critiqueFrames(span, built.manifest.cues);
+  let sampled = critiqueFrames(span, built.manifest.cues);
   let preview: Preview;
   try {
     await deps.guard?.("preview");
@@ -674,17 +721,24 @@ async function runAttempt(
     return { ...base, draft, manifest, diagnostics, verdict: "revise", failedCriteria: ["compile"] };
   }
 
+  // 3b. Trusted measurements on the draft: extra frames in fast change, and the backdrop at each join.
+  const measured = await measureDraft(deps, span, input.fps, sampled, preview, handoff);
+  sampled = measured.sampled;
+  preview = measured.preview;
+
   // 4. Framed critique: the critic sees the actual candidate frames on every pass.
   const { labelled, images } = await critiqueImages(deps.blob, span, input.fps, sampled, preview);
   const neighbourStills = await handoffImages(deps.blob, handoff);
   await deps.guard?.("critique");
   log("critique", "started");
   const critique = await timed(elapsedMs, "critique", () => deps.text.generate(SequenceCritique, {
-    ...critiquePrompt({ input, sequence, span, manifest: built.manifest, frames: labelled, previousFindings: previous?.critique?.findings ?? [], handoff }),
+    ...critiquePrompt({ input, sequence, span, manifest: built.manifest, frames: labelled, previousFindings: previous?.critique?.findings ?? [], handoff, set: direction.set }),
     images: [...neighbourStills, ...images],
     signal: deps.signal,
     onUsage: (u) => usage.push({ ...u, step: "critique", ordinal }),
   }));
+  // A measured backdrop change at a join fails continuity even when the critic missed it.
+  if (measured.joinFindings.length) critique.findings.push(...measured.joinFindings);
   const { verdict, failed, missing } = critiqueVerdict(critique);
   log("critique", "done", verdict, { failed: [...failed, ...missing], summary: critique.summary.slice(0, 400) });
   return {
@@ -697,6 +751,59 @@ async function runAttempt(
     verdict,
     failedCriteria: [...failed, ...missing.map((m) => `${m} (missing)`)],
   };
+}
+
+/**
+ * Measure the draft with ffmpeg. Best effort: a preview that cannot be read
+ * (a fake renderer, a missing ffmpeg) keeps the planned frames and adds no join findings.
+ */
+async function measureDraft(
+  deps: SequenceAuthoringDeps,
+  span: SequenceSpan,
+  fps: number,
+  sampled: { frame: number; label: string }[],
+  preview: Preview,
+  handoff: Handoff | undefined,
+): Promise<{ sampled: { frame: number; label: string }[]; preview: Preview; joinFindings: CritiqueFinding[] }> {
+  const joinFindings: CritiqueFinding[] = [];
+  let dir: string | undefined;
+  try {
+    dir = await mkdtemp(path.join(tmpdir(), "vcp-draft-"));
+    const video = path.join(dir, "draft.mp4");
+    await writeFile(video, await deps.blob.get(preview.video));
+    const diffs = await frameDiffs(video);
+    const extra = motionSamples(diffs, preview.startFrame, sampled.map((s) => s.frame));
+    const frames = [...preview.frames];
+    for (const frame of extra) {
+      const bytes = await extractStill(video, frame - preview.startFrame);
+      const key = `${preview.video.key.replace(/[^/]+$/, "")}frame-motion-${String(frame).padStart(6, "0")}.jpg`;
+      frames.push({ frame, timeSec: frame / fps, blob: await deps.blob.put(key, bytes, "image/jpeg") });
+    }
+    frames.sort((a, b) => a.frame - b.frame);
+    const nextSampled = [...sampled, ...extra.map((frame) => ({ frame, label: "fast change" }))].sort((a, b) => a.frame - b.frame);
+
+    const join = async (side: HandoffSide | undefined, ownFrame: number, where: string) => {
+      const own = frames.find((f) => f.frame === ownFrame);
+      if (!side?.frame || !own) return;
+      const theirs = await backdropColour(await deps.blob.get(side.frame.image));
+      const mine = await backdropColour(await deps.blob.get(own.blob));
+      if (!backdropDiffers(theirs, mine)) return;
+      joinFindings.push({
+        criterion: "continuity",
+        frame: ownFrame,
+        observed: `Measured: the background at the top of frame ${ownFrame} is ${hex(mine)}, but "${side.sequenceId}" ${where} has ${hex(theirs)}, so the backdrop changes at the join.`,
+        change: `Draw the background exactly as in "${side.sequenceId}" (copy its background code) so the colours match at the join.`,
+        verdict: "revise",
+      });
+    };
+    await join(handoff?.from, span.startFrame, "ends with");
+    await join(handoff?.to, span.endFrame - 1, "starts with");
+    return { sampled: nextSampled, preview: { ...preview, frames }, joinFindings };
+  } catch {
+    return { sampled, preview, joinFindings };
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 export { CRITIQUE_CRITERIA };

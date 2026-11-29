@@ -42,6 +42,8 @@ export async function planAuthoredScenes(
   if (!timed.length) throw new StageError("Animation needs timed narration", false);
   const scenes: Scene[] = timed.map(({ beatId, start, end }) => ({ beatId, start, end, visual: { kind: "type" } }));
   const durationSec = compositionDurationSec(narration.durationSec, scenes.map((scene) => scene.end));
+  // Everything may come from cache with no paid step to guard, so check ownership once up front.
+  await request.assertOwner();
 
   const controller = new AbortController();
   let lost: unknown;
@@ -84,7 +86,8 @@ export async function planAuthoredScenes(
     scenes,
     fps: FPS,
     durationFrames: compositionDurationFrames(durationSec, FPS),
-    seed: seedFor(request.attemptId),
+    // Per narration, not per request, so a new request reuses sequences accepted for the same inputs.
+    seed: seedFor(narration.id),
   };
   try {
     const outcome = await authorFullCut({
@@ -123,10 +126,10 @@ export async function planAuthoredScenes(
   }
 }
 
-/** A stable seed per attempt, so a retry renders the same particles. */
-function seedFor(attemptId: string): number {
+/** A stable seed, so a retry renders the same particles. */
+function seedFor(key: string): number {
   let h = 2166136261;
-  for (const c of attemptId) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  for (const c of key) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return h % 1_000_000;
 }
 

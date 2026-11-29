@@ -9,9 +9,13 @@
  *   neighbour on the side of its nearest anchor and joins to that neighbour's
  *   poses. The dependency is static, so a retry builds the same inputs and
  *   reuses its checkpoints.
- * - At most `concurrency` sequences are in flight. After a rejection no new
- *   sequence starts. The run fails with the sequence, its failed criteria and
- *   its last draft. A rejected draft never reaches the storyboard.
+ * - At most `concurrency` sequences are in flight. A rejection stops the cut:
+ *   no new sequence starts and the ones in flight are aborted, since nothing
+ *   they produce can change the outcome (in the third real cut the hook kept
+ *   revising for two more paid rounds after b6 was rejected). Sequences that
+ *   were accepted stay in the project's accepted cache, so the next request
+ *   reuses them. The run fails with the sequence, its failed criteria and its
+ *   last draft. A rejected draft never reaches the storyboard.
  */
 import {
   SequenceManifest,
@@ -255,12 +259,33 @@ export async function authorFullCut(
   scopeAroundPins(planned, accepted);
 
   let rejection: Extract<FullCutOutcome, { status: "rejected" }> | undefined;
+  // Aborts the sequences still in flight once one is rejected.
+  const stop = new AbortController();
+  const stopped = () => new CutStopped(rejection?.sequenceId ?? "");
+  const sequenceDeps: SequenceAuthoringDeps = {
+    ...deps,
+    signal: deps.signal ? AbortSignal.any([deps.signal, stop.signal]) : stop.signal,
+    guard: async (step) => {
+      if (rejection) throw stopped();
+      await deps.guard?.(step);
+    },
+  };
   const run = async (index: number) => {
     const sequence = planned[index]!;
-    const outcome = await authorSequence(deps, input, { ...direction, sequences: planned }, {
+    let outcome: Awaited<ReturnType<typeof authorSequence>>;
+    try {
+      outcome = await authorSequence(sequenceDeps, input, { ...direction, sequences: planned }, {
       sequenceId: sequence.sequenceId,
-      handoff: await handoffFor(deps, index, planned, accepted),
-    });
+        handoff: await handoffFor(deps, index, planned, accepted),
+      });
+    } catch (error) {
+      // Stopped because another sequence was rejected (not cancelled from outside): not a failure of its own.
+      if (rejection && !deps.signal?.aborted) {
+        deps.log?.({ step: "author", sequenceId: sequence.sequenceId, outcome: "failed", detail: `stopped: ${rejection.sequenceId} was rejected` });
+        return;
+      }
+      throw error;
+    }
     usage.push(...outcome.attempts.flatMap((attempt) => attempt.usage));
     if (outcome.status === "rejected") {
       rejection ??= {
@@ -272,6 +297,7 @@ export async function authorFullCut(
         accepted: [],
         usage,
       };
+      stop.abort(stopped());
       return;
     }
     const manifest = outcome.checkpoint.manifest!;
@@ -328,6 +354,14 @@ export async function authorFullCut(
   const spans = sequenceSpans(scenes.filter((scene) => scene.end > scene.start), input.fps, input.durationFrames);
   if (spans.length !== acceptedList.length) throw new Error(`Full cut has ${spans.length} sequence spans for ${acceptedList.length} accepted sequences`);
   return { status: "accepted", direction, scenes, sequences: acceptedList, usage };
+}
+
+/** Thrown into sequences still in flight when another sequence of the cut is rejected. */
+export class CutStopped extends Error {
+  constructor(rejectedSequenceId: string) {
+    super(`Stopped: sequence ${rejectedSequenceId} was rejected`);
+    this.name = "CutStopped";
+  }
 }
 
 /** One line for the editor: which sequence failed and why. */

@@ -57,6 +57,7 @@ const seq = (sequenceId: string, beatIds: string[]) => ({ sequenceId, beatIds, m
 // The shape the real a2 direction had: the mechanism spans b1-b6, and the pilot covers b3-b5.
 const realShape: SequenceDirection = {
   styleNotes: "notes",
+  set: "Dark gradient background, ground line, fixed camera.",
   palette: [{ name: "background", hex: "#101820" }, { name: "hull", hex: "#c8742c" }],
   mechanismSequenceId: "kernel-pressure-pop",
   sequences: [seq("hook-pan", ["hook"]), seq("kernel-pressure-pop", ["b1", "b2", "b3", "b4", "b5", "b6"]), seq("leaky-hull", allBeats.slice(7))],
@@ -250,6 +251,50 @@ describe("full cut", () => {
     // Initial attempt plus two revisions, then nothing else starts.
     expect(authoredIds()).toEqual(["kernel-pressure-pop-b1", "kernel-pressure-pop-b1", "kernel-pressure-pop-b1"]);
     expect(rejectionMessage(outcome)).toMatch(/^Animation sequence kernel-pressure-pop-b1 was not accepted after 3 attempts \(failed: motion\)/);
+  });
+
+  it("aborts sequences in flight after a rejection, and a new request reuses what was accepted", async () => {
+    let rejectB1 = true;
+    const { model, calls, authoredIds } = scripted({
+      direction: realShape,
+      critique: (sequenceId) => critique(rejectB1 && sequenceId === "kernel-pressure-pop-b1" ? "revise" : "pass", 400),
+    });
+    // leaky-hull's author call hangs until the cut aborts it, so it is in flight when b1 is rejected.
+    let leakyAborted = false;
+    const hanging: TextModel = {
+      ...model,
+      async generate(schema, prompt) {
+        const id = (prompt.context?.sequence as { sequenceId?: string } | undefined)?.sequenceId;
+        if (rejectB1 && prompt.context?.step === "author" && id === "leaky-hull") {
+          calls.push(prompt);
+          return new Promise((_, reject) => prompt.signal?.addEventListener("abort", () => {
+            leakyAborted = true;
+            reject(prompt.signal!.reason);
+          }));
+        }
+        return model.generate(schema, prompt);
+      },
+    };
+    const { deps } = world(hanging);
+    await pinPilot(deps);
+    const outcome = await authorFullCut(deps, input(), { pins: await loadPins(deps, "p1"), concurrency: 2 });
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.sequenceId).toBe("kernel-pressure-pop-b1");
+    expect(leakyAborted).toBe(true);
+    expect(outcome.accepted.map((s) => s.sequenceId).sort()).toEqual(["kernel-pressure-pop", "kernel-pressure-pop-b6"]);
+
+    // A new review request with the same inputs reuses the direction and b6, and authors only the rest.
+    rejectB1 = false;
+    const firstRun = calls.length;
+    const again = await authorFullCut(deps, input({ attemptId: "req-2" }), { pins: await loadPins(deps, "p1") });
+    expect(again.status).toBe("accepted");
+    const second = calls.slice(firstRun);
+    expect(second.some((c) => c.context?.step === "direction")).toBe(false);
+    expect(authoredIds().slice(-3).sort()).toEqual(["hook-pan", "kernel-pressure-pop-b1", "leaky-hull"]);
+    if (again.status === "accepted") {
+      expect(again.sequences.find((s) => s.sequenceId === "kernel-pressure-pop-b6")?.attempts[0]?.usage).toEqual([]);
+    }
   });
 
   it("stops before a paid call when the attempt no longer owns its request", async () => {

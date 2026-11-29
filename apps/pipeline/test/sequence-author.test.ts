@@ -50,6 +50,7 @@ function input(attemptId = "trial-1"): SequenceAuthoringInput {
 
 const direction: SequenceDirection = {
   styleNotes: "Warm hull, pale starch, cool moisture; light from the upper left.",
+  set: "Background: vertical gradient #141821 to #1f2733. Heat source under the kernel. Camera centred on the kernel.",
   palette: [{ name: "background", hex: "#14202b" }, { name: "hull", hex: "#c8742c" }],
   mechanismSequenceId: "kernel-pop",
   sequences: [

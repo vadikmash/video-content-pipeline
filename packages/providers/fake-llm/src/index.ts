@@ -163,6 +163,7 @@ function directionFixture(ctx: Ctx) {
   }));
   return {
     styleNotes: "Flat shapes, light from the top left, three depth layers.",
+    set: "Background: vertical gradient #101418 to #1c2430. A flat ground line at y 1500. Light from the top left. Camera fixed at full frame.",
     palette: [{ name: "background", hex: "#0f172a" }, { name: "subject", hex: "#fbbf24" }],
     sequences,
     mechanismSequenceId: sequences.at(-1)!.sequenceId,
