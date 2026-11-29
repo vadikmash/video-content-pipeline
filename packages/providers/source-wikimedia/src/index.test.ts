@@ -26,6 +26,7 @@ describe("source-wikimedia", () => {
     expect(feedPath("2026-03-07")).toBe("2026/03/07");
     expect(feedPath("2026-11-27")).toBe("2026/11/27");
     expect(() => feedPath("2026-13-01")).toThrow(ProviderError);
+    expect(() => feedPath("2026-02-31")).toThrow(ProviderError);
   });
 
   it("requests the zero-padded feed with a descriptive User-Agent and a generic contact", async () => {

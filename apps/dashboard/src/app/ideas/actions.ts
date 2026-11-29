@@ -2,11 +2,13 @@
 
 import { Domain, NewIdea } from "@vcp/core";
 import { createProject, getIdea, insertIdea, insertIdeaIfNew, listIdeas, loadPipelineConfig, logEvent, setIdeaStatus } from "@vcp/db";
-import { runDiscovery } from "@vcp/providers/discover";
+import { Deferred } from "@vcp/limits";
+import { runDiscovery, type DiscoverResult } from "@vcp/providers/discover";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { sendEvent } from "@/lib/inngest";
+import "@/lib/limits";
 
 const AddIdeaForm = z.object({
   title: z.string().trim().min(1),
@@ -42,12 +44,24 @@ export async function addIdea(formData: FormData): Promise<void> {
 /** Pull candidate facts from the bound IdeaSource through the same importer as the daily cron. */
 export async function discoverIdeas(): Promise<void> {
   const binding = (await loadPipelineConfig()).ports.IdeaSource;
-  const result = await runDiscovery({
-    listIdeas,
-    insertIdeaIfNew,
-    providerId: binding?.providerId,
-    options: binding?.options,
-  });
+  let result: DiscoverResult;
+  try {
+    result = await runDiscovery({
+      listIdeas,
+      insertIdeaIfNew,
+      providerId: binding?.providerId,
+      options: binding?.options,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Deferred
+        ? `${err.message}; try again in ${Math.ceil(err.retryAfterMs / 1000)}s`
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    await logEvent(null, "ideas.discover_failed", { providerId: binding?.providerId, error: message, via: "dashboard" });
+    redirect(`/ideas?sourceError=${encodeURIComponent(message.slice(0, 300))}`);
+  }
   await logEvent(null, "ideas.discovered", {
     providerId: result.providerId,
     added: result.added,

@@ -1,4 +1,4 @@
-import type { Idea, IdeaSource, NewIdea } from "@vcp/core";
+import type { Idea, IdeaSource, NewIdea, ProviderManifest } from "@vcp/core";
 import * as fakeSource from "@vcp/provider-fake-source";
 import * as sourceWikimedia from "@vcp/provider-source-wikimedia";
 
@@ -13,6 +13,9 @@ const SOURCES = {
   [fakeSource.manifest.id]: fakeSource,
   [sourceWikimedia.manifest.id]: sourceWikimedia,
 } as const;
+
+/** Manifests of the sources this importer can build (rate limits for callers that configure @vcp/limits). */
+export const sourceManifests: ProviderManifest[] = Object.values(SOURCES).map((m) => m.manifest);
 
 export interface DiscoverDeps {
   listIdeas: () => Promise<Idea[]>;
@@ -37,8 +40,10 @@ export interface DiscoverResult {
   titles: string[];
 }
 
+const TRACKING_PARAM = /^(utm_.+|fbclid|gclid|mc_eid|ref|ref_src)$/i;
+
 function normaliseUrl(value: string): string {
-  if (!URL.canParse(value)) return value.trim().toLowerCase();
+  if (!URL.canParse(value)) return value.trim();
   const url = new URL(value);
   let path = url.pathname;
   try {
@@ -46,12 +51,16 @@ function normaliseUrl(value: string): string {
   } catch {
     // keep the encoded path
   }
-  return `${url.hostname.replace(/^www\./, "")}${path.replace(/\/+$/, "")}`.toLowerCase();
+  const params = [...url.searchParams].filter(([k]) => !TRACKING_PARAM.test(k)).sort(([a], [b]) => a.localeCompare(b));
+  const query = params.length ? `?${new URLSearchParams(params)}` : "";
+  return `${url.hostname.toLowerCase().replace(/^www\./, "")}${path.replace(/\/+$/, "")}${query}`;
 }
 
 /**
- * Same article, same idea: the key is the source URL without scheme, query or fragment,
- * percent-decoded and lower-cased; ideas without a URL fall back to their title.
+ * Same page, same idea: the key is the source URL without scheme, fragment or tracking
+ * parameters, with a lower-cased host and a percent-decoded path. Path and query keep their
+ * case (Wikipedia's "Red_Dwarf" and "Red_dwarf" are different articles; a YouTube video is its
+ * ?v=). Ideas without a URL fall back to their title.
  */
 export function dedupeKey(idea: Pick<NewIdea, "title" | "sourceUrl">): string {
   if (idea.sourceUrl) return `url:${normaliseUrl(idea.sourceUrl)}`;

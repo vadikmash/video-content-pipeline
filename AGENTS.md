@@ -15,6 +15,7 @@ The main checkout usually has `pnpm dev` up on :3000, :3001 and :8288. A worktre
 - Copy `.env`, then set `DATABASE_URL=.../vcp_m1` (create the database with `docker exec vcp-postgres psql -U vcp -d vcp -c "create database vcp_m1"`), `PIPELINE_PORT=3101`, `INNGEST_BASE_URL=http://localhost:8298`, and `DASHBOARD_URL=http://localhost:3100`.
 - Start the three processes with the env exported: `tsx src/server.ts` (apps/pipeline), `inngest-cli dev -p 8298 -u http://localhost:3101/api/inngest --no-discovery`, and `next dev -p 3100` (apps/dashboard). `next dev` does not read the root `.env` by itself.
 - The pipeline server does not hot-reload. Restart it after changing pipeline or provider code.
+- `inngest-cli` is installed in `apps/pipeline`; run it with `npx` from there. On its first start in a checkout, `next dev` can exit after printing a Next.js upgrade notice. Start it again.
 
 ## Gotchas
 
@@ -24,6 +25,7 @@ The main checkout usually has `pnpm dev` up on :3000, :3001 and :8288. A worktre
 - YouTube uploads are idempotent per render: `publish-youtube` keeps `uploads/publish-youtube/<renderId>.json` in the blob store (the session URL before any bytes, then the video id). Delete that record only if you really want the render uploaded again.
 - ElevenLabs voice settings apply to one request. Speech options.voiceSettings explicitly controls delivery and avoids needing voices_read. Otherwise the adapter reads saved settings before overriding speed. Eleven v3 uses its natural pace and stability 0.5. Forced alignment needs the forced_alignment permission.
 - Caption timings come from ElevenLabs' character alignment of the text as sent (`alignment`). The `normalized_alignment` spells numbers out ("12" becomes "twelve"), so matching against it drops words. `matchCharacters` interpolates only the words it can't match; below 85% matched, the voice stage falls back to forced alignment. To check sync, run `align-elevenlabs` on the narration and compare word starts.
+- Discovery: the dashboard button and the `ideas.discover` cron/event both go through `runDiscovery` (`packages/providers/all/src/discover.ts`). That module may import only lightweight IdeaSource packages, because the full registry pulls Remotion into the Next bundle. New sources go in its `SOURCES` map as well as the registry. Dedupe relies on the unique `ideas.dedupe_key`. Its URL key keeps path case and identifying query parameters, so don't lower-case it.
 - Anthropic: current models reject forced `tool_choice` with a 400. `llm-anthropic` uses structured outputs (`output_config.format`) instead.
 - Remotion: with `<Audio loop>`, the `volume` callback's frame restarts every loop. Compute envelopes from `useCurrentFrame()` (`apps/renderer/src/music.ts`).
 - Narration pauses are shortened with ffmpeg after synthesis (`apps/pipeline/src/audio/pauses.ts`). Use temp files, not pipes: piped MP3 output keeps encoder padding, which puts the voice about 25ms behind the word timings.

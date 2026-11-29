@@ -52,7 +52,7 @@ describe("runDiscovery", () => {
       ...FAKE_IDEAS[0]!,
       id: newId(),
       // Same article, different spelling of the URL.
-      sourceUrl: "http://EN.wikipedia.org/wiki/Great_Emu_War/?utm=x#History",
+      sourceUrl: "http://EN.wikipedia.org/wiki/Great_Emu_War/?utm_source=x#History",
       createdAt: nowIso(),
       status: "rejected",
     };
@@ -72,6 +72,16 @@ describe("dedupeKey", () => {
   it("normalises URLs and falls back to the title", () => {
     expect(dedupeKey({ title: "x", sourceUrl: "https://en.wikipedia.org/wiki/Athaliah_(opera)" })).toBe(
       dedupeKey({ title: "y", sourceUrl: "https://en.wikipedia.org/wiki/Athaliah_%28opera%29" }),
+    );
+    expect(dedupeKey({ title: "a", sourceUrl: "https://EN.wikipedia.org/wiki/X?utm_source=y#frag" })).toBe(
+      dedupeKey({ title: "b", sourceUrl: "https://en.wikipedia.org/wiki/X/" }),
+    );
+    // Case and identifying query parameters distinguish pages.
+    expect(dedupeKey({ title: "a", sourceUrl: "https://en.wikipedia.org/wiki/Red_Dwarf" })).not.toBe(
+      dedupeKey({ title: "a", sourceUrl: "https://en.wikipedia.org/wiki/Red_dwarf" }),
+    );
+    expect(dedupeKey({ title: "a", sourceUrl: "https://www.youtube.com/watch?v=AAA" })).not.toBe(
+      dedupeKey({ title: "a", sourceUrl: "https://www.youtube.com/watch?v=BBB" }),
     );
     expect(dedupeKey({ title: "  Honey  never spoils " })).toBe("title:honey never spoils");
   });

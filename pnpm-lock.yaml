@@ -32,6 +32,9 @@ importers:
       '@vcp/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@vcp/limits':
+        specifier: workspace:*
+        version: link:../../packages/limits
       '@vcp/provider-blob-local':
         specifier: workspace:*
         version: link:../../packages/providers/blob-local

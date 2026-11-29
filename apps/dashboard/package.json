@@ -12,6 +12,7 @@
   "dependencies": {
     "@vcp/core": "workspace:*",
     "@vcp/db": "workspace:*",
+    "@vcp/limits": "workspace:*",
     "@vcp/provider-blob-local": "workspace:*",
     "@vcp/providers": "workspace:*",
     "inngest": "^4.26.2",

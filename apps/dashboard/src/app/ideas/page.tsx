@@ -19,6 +19,7 @@ type Search = {
   sourced?: string;
   skipped?: string;
   via?: string;
+  sourceError?: string;
   add?: string;
 };
 
@@ -68,8 +69,13 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
         </div>
       </div>
 
-      {sourced !== null || adding ? (
+      {sourced !== null || adding || sp.sourceError ? (
         <div className="vcp-stack vcp-ideas-above">
+          {sp.sourceError ? (
+            <Notice tone="failed" role="alert" title="Sourcing failed" dismissHref={ideasHref({ ...filters, add: sp.add })}>
+              {sp.sourceError}
+            </Notice>
+          ) : null}
           {sourced !== null ? (
             <Notice
               tone="done"

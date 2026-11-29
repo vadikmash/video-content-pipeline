@@ -63,7 +63,10 @@ function todayUtc(): string {
 /** Feed path for a date: zero-padded, as the REST API requires (`2026/03/07`, not `2026/3/7`). */
 export function feedPath(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
-  if (!y || !m || !d || m > 12 || d > 31) throw new ProviderError(`Invalid feed date "${date}"`, 400);
+  const real = new Date(Date.UTC(y!, m! - 1, d!));
+  if (!y || !m || !d || real.getUTCMonth() !== m - 1 || real.getUTCDate() !== d) {
+    throw new ProviderError(`Invalid feed date "${date}"`, 400);
+  }
   return `${String(y).padStart(4, "0")}/${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}`;
 }
 
@@ -74,6 +77,7 @@ function decodeEntities(value: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&amp;/g, "&");
 }
 
