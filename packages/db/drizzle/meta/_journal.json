@@ -22,6 +22,13 @@
       "when": 1795996175704,
       "tag": "0002_channel_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795996561391,
+      "tag": "0003_idea_dedupe_key",
+      "breakpoints": true
     }
   ]
 }

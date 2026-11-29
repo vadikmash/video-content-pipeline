@@ -4,7 +4,7 @@ import { registry } from "@vcp/providers";
 
 export function configureQuotaLedger(): void {
   const media = new Map(registry.manifests()
-    .filter((manifest) => !manifest.fake && (manifest.port === "StockSearch" || manifest.port === "ImageGen"))
+    .filter((manifest) => !manifest.fake && ["StockSearch", "ImageGen", "IdeaSource"].includes(manifest.port))
     .map((manifest) => [manifest.id, manifest]));
 
   configureLimits({
