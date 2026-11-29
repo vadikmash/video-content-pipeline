@@ -63,7 +63,14 @@ export interface Prompt {
   signal?: AbortSignal;
   /** Output-token cap including reasoning, for steps whose output is long (authored source). Adapters clamp to the model's limit. */
   maxOutputTokens?: number;
+  /**
+   * Reasoning effort for this call, overriding the binding's. Adapters without
+   * an effort control ignore it.
+   */
+  effort?: PromptEffort;
 }
+
+export type PromptEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Voice {
   voiceId: string;

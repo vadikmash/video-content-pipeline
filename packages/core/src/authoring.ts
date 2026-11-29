@@ -86,6 +86,36 @@ export const SequenceAuthorDraft = z.object({
 });
 export type SequenceAuthorDraft = z.infer<typeof SequenceAuthorDraft>;
 
+/** One exact search-and-replace on the previous source. */
+export const SourceEdit = z.object({
+  find: z.string().min(1).max(4000).describe("Exact text copied from the previous source, at most 4000 characters, long enough to occur exactly once."),
+  replace: z.string().max(8000).describe("Replacement text, at most 8000 characters; empty deletes the found text."),
+});
+export type SourceEdit = z.infer<typeof SourceEdit>;
+
+/**
+ * A revision returns edits to the previous source instead of the whole module,
+ * so a fix pays for the changed lines, not a rewrite. `source` stays empty
+ * unless the author rewrites the module; the pipeline applies the edits.
+ */
+export const SequenceRevisionDraft = SequenceAuthorDraft.extend({
+  source: z.string().max(MAX_SEQUENCE_SOURCE_BYTES).describe(`Empty when edits are given; otherwise the complete rewritten TSX module, at most ${MAX_SEQUENCE_SOURCE_BYTES} characters.`),
+  edits: z.array(SourceEdit).max(40).describe("0 to 40 edits applied in order to the previous source; each find must occur exactly once in the source as edited so far."),
+});
+export type SequenceRevisionDraft = z.infer<typeof SequenceRevisionDraft>;
+
+/** Apply edits in order. Throws naming the first edit whose text is missing or ambiguous. */
+export function applySourceEdits(source: string, edits: readonly SourceEdit[]): string {
+  let out = source;
+  edits.forEach((edit, index) => {
+    const at = out.indexOf(edit.find);
+    if (at < 0) throw new Error(`edit ${index + 1}: find text not in the source: ${JSON.stringify(edit.find.slice(0, 80))}`);
+    if (out.indexOf(edit.find, at + 1) >= 0) throw new Error(`edit ${index + 1}: find text occurs more than once: ${JSON.stringify(edit.find.slice(0, 80))}`);
+    out = out.slice(0, at) + edit.replace + out.slice(at + edit.find.length);
+  });
+  return out;
+}
+
 /**
  * An all-zero size means "not on screen at this edge" (the first real draft
  * wrote absent objects that way); such entries are left out. Any other invalid

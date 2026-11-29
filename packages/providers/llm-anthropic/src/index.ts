@@ -7,6 +7,7 @@ import {
   strictJsonSchema,
   validatePromptImages,
   type Prompt,
+  type PromptEffort,
   type ProviderContext,
   type TextModel,
 } from "@vcp/core";
@@ -26,7 +27,7 @@ const DEFAULT_MODEL = "claude-opus-5-5";
 /** Script and brief writing is moderate work; Opus 5.5 defaults to medium, set it explicitly. */
 const DEFAULT_EFFORT = "medium";
 
-type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+type Effort = PromptEffort;
 
 export function create(ctx: ProviderContext): TextModel {
   const apiKey = ctx.env.ANTHROPIC_API_KEY;
@@ -43,7 +44,7 @@ export function create(ctx: ProviderContext): TextModel {
       const jsonSchema = strictJsonSchema(schema);
       const { system, user } = promptText(prompt);
       return parseWithOneRetry(schema, user, (message, repair) =>
-        complete(client!, model, effort, jsonSchema, system, userContent(prompt, message), maxTokens(prompt), prompt, repair),
+        complete(client!, model, prompt.effort ?? effort, jsonSchema, system, userContent(prompt, message), maxTokens(prompt), prompt, repair),
       prompt.onInvalidOutput);
     },
   };
@@ -88,7 +89,9 @@ async function complete(
     const request = {
       model,
       max_tokens: maxTokens,
-      system,
+      // The system prompt holds each step's fixed instructions, so it is the
+      // shared prefix across calls; below the model's minimum it is not cached.
+      system: [{ type: "text" as const, text: system, cache_control: { type: "ephemeral" as const } }],
       messages: [{ role: "user" as const, content: user }],
       output_config: { effort, format: { type: "json_schema" as const, schema } },
       // On a safety decline, the API re-runs the request on a fallback model it picks.

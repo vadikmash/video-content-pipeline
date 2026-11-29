@@ -71,4 +71,14 @@ describe("streamedErrorStatus", () => {
     expect(streamedErrorStatus({ error: { type: "error", error: { type: "overloaded_error" } } })).toBe(529);
     expect(streamedErrorStatus({ message: "socket hang up" })).toBeUndefined();
   });
+
+  it("marks the system prompt as a cache breakpoint and lets a prompt override the bound effort", async () => {
+    const requests = respond([message('{"ok":true}'), message('{"ok":true}')]);
+    const model = create({ env: { ANTHROPIC_API_KEY: "test" }, options: { model: "claude-opus-5-5", effort: "high" }, blob });
+    await model.generate(z.object({ ok: z.boolean() }), { kind: "other", system: "Fixed rules.", user: "x", effort: "medium" });
+    await model.generate(z.object({ ok: z.boolean() }), { kind: "other", system: "Fixed rules.", user: "y" });
+    expect(requests[0]!.system).toEqual([{ type: "text", text: "Fixed rules.", cache_control: { type: "ephemeral" } }]);
+    expect((requests[0]!.output_config as { effort: string }).effort).toBe("medium");
+    expect((requests[1]!.output_config as { effort: string }).effort).toBe("high");
+  });
 });

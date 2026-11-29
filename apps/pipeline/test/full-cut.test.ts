@@ -87,6 +87,7 @@ function authored(prompt: Prompt) {
     poses: { start: [{ id: "drop", ...pose }], end: [{ id: "drop", ...pose, y: 900 }] },
     source: FAKE_SEQUENCE_SOURCE,
     revisionNotes: "",
+    edits: [],
   };
 }
 

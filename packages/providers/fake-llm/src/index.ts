@@ -184,6 +184,8 @@ function authorFixture(ctx: Ctx) {
     poses: { start: [{ id: "drop", ...pose }], end: [{ id: "drop", ...pose, y: 900 }] },
     source: FAKE_SEQUENCE_SOURCE,
     revisionNotes: "",
+    // Revisions may return edits; the fake rewrites the module instead.
+    edits: [],
   };
 }
 

@@ -10,7 +10,7 @@ import {
   type RenderInput,
   type Renderer,
   type Scene,
-  type SequenceAuthorDraft,
+  type SequenceRevisionDraft,
   type SequenceCritique,
   type SequenceDirection,
   type TextModel,
@@ -61,13 +61,14 @@ const direction: SequenceDirection = {
 };
 
 const pose = { id: "hull", x: 290, y: 430, width: 500, height: 660, scale: 1, rotate: 0 };
-function draft(overrides: Partial<SequenceAuthorDraft> = {}): SequenceAuthorDraft {
+function draft(overrides: Partial<SequenceRevisionDraft> = {}): SequenceRevisionDraft {
   return {
     description: "A kernel heats, builds pressure and ruptures.",
     cues: fixture.pilot.cues.map(({ name, word, edge }: { name: string; word: number; edge: "start" | "end" }) => ({ name, word, edge, offsetFrames: 0 })),
     poses: { start: [pose], end: [pose] },
     source: kernel,
     revisionNotes: "",
+    edits: [],
     ...overrides,
   };
 }
@@ -191,6 +192,42 @@ describe("sequence authoring loop", () => {
     expect(previews.map((p) => [p.startFrame, p.endFrame])).toEqual([[384, 716], [384, 716]]);
     expect(outcome.scenes.filter((s) => s.visual.kind === "animationSequence").map((s) => s.beatId)).toEqual(["b3", "b4", "b5"]);
     expect(outcome.checkpoint.usage.map((u) => u.step)).toEqual(["author", "critique"]);
+  });
+
+  it("puts fixed instructions in the system prompt and authors at medium effort", async () => {
+    const { model, calls } = scripted({ author: [draft()], critique: [critique("pass")] });
+    await authorSequence(deps(model).deps, input(), direction);
+    const [author, critic] = [calls.find((c) => c.context?.step === "author")!, calls.find((c) => c.context?.step === "critique")!];
+    expect(author.effort).toBe("medium");
+    expect(author.system).toContain("Module contract and toolkit");
+    expect(author.user).not.toContain("Module contract and toolkit");
+    expect(critic.system).toContain("continuity:");
+    expect(critic.user).not.toContain("continuity:");
+    expect(critic.effort).toBeUndefined();
+  });
+
+  it("applies a revision's edits to the previous source", async () => {
+    const line = kernel.split("\n").find((l) => l.trim().length > 20 && kernel.indexOf(l) === kernel.lastIndexOf(l))!;
+    const edit = draft({ source: "", edits: [{ find: line, replace: `${line}\n// faster rupture` }], revisionNotes: "faster rupture" });
+    const { model, calls } = scripted({ author: [draft(), edit], critique: [critique("revise"), critique("pass")] });
+    const outcome = await authorSequence(deps(model).deps, input(), direction);
+    expect(outcome.status).toBe("accepted");
+    if (outcome.status !== "accepted") return;
+    expect(outcome.checkpoint.draft.source).toBe(kernel.replace(line, `${line}\n// faster rupture`));
+    expect(calls.filter((c) => c.context?.step === "author")[1]!.user).toContain("Return edits to the previous source");
+  });
+
+  it("rewrites the module once when a revision's edits do not apply", async () => {
+    const broken = draft({ source: "", edits: [{ find: "text that is not in the module", replace: "x" }] });
+    const { model, calls } = scripted({ author: [draft(), broken, draft({ revisionNotes: "rewritten" })], critique: [critique("revise"), critique("pass")] });
+    const outcome = await authorSequence(deps(model).deps, input(), direction);
+    expect(outcome.status).toBe("accepted");
+    if (outcome.status !== "accepted") return;
+    expect(outcome.attempts).toHaveLength(2);
+    const authors = calls.filter((c) => c.context?.step === "author");
+    expect(authors).toHaveLength(3);
+    expect(authors[2]!.user).toMatch(/edits did not apply \(edit 1: find text not in the source/);
+    expect(outcome.checkpoint.draft.revisionNotes).toBe("rewritten");
   });
 
   it("reuses checkpoints on a retry of the same attempt without paid calls", async () => {

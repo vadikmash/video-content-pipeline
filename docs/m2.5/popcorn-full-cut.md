@@ -31,10 +31,55 @@ The fixes for attempts 1 and 2 are commits a7ee43b, 47d1062 and acc755d (scoped 
 
 Prompt version 4 marks these changes.
 
+## Cost
+
+Attempt 3 cost $5.31 over 19 calls (Opus 5.5 at $4 input and $20 output per million tokens):
+
+| Part | Cost | Share |
+| --- | --- | --- |
+| Author output | $3.10 | 58% |
+| Author input | $0.88 | 17% |
+| Critic input (frames) | $0.66 | 12% |
+| Critic output | $0.60 | 11% |
+| Direction | $0.07 | 1% |
+
+- Revisions were two-thirds of it: first tries cost about $1.76, second and third tries about $3.48.
+- An author call returned 9k–24k output tokens for a module of about 5k tokens. Most of the output was reasoning at `high` effort.
+- A revision rewrote the whole module, so it cost as much as a first try.
+- Nothing was cached: every call paid the full toolkit reference and rules again.
+
+Prompt version 5 changes:
+
+- The fixed instructions (toolkit reference, example module, rules, critic criteria) are in the system prompt, which `llm-anthropic` marks as a cache breakpoint. Calls within five minutes of each other read them at the cached price. The fixed part is small (about 2.5k tokens for the author, 1.1k for the critic), so this saves cents per video. Most input is per-sequence: the neighbour's source, the previous source, context and frames.
+- Authors run at `medium` effort (`AUTHOR_EFFORT`), through a per-prompt `effort` that overrides the binding. The critic keeps the binding's effort.
+- A revision returns exact search-and-replace edits to the previous source, plus full cues and poses. If an edit does not match exactly once, the same attempt asks once for a full rewrite.
+
+### Cheaper critic: replay of attempt 3
+
+`scripts/critic-replay.ts` ran the 9 critiques of attempt 3 again, from the same stills, on Sonnet 5.5 and Haiku 5.5 at `high` effort. The replay used the version 5 critic prompt and no neighbour stills.
+
+| Draft | Opus failed (original) | Sonnet 5.5 failed | Haiku 5.5 failed |
+| --- | --- | --- | --- |
+| kernel-anatomy 0 | art, continuity, motion | art, continuity, mechanism, motion | art, continuity, mechanism, motion |
+| kernel-anatomy 1 | art | art, mechanism, motion | art, continuity, mechanism, motion |
+| kernel-anatomy 2 | **passed** | art, continuity, mechanism, motion | art, continuity, mechanism, motion |
+| pan-hook 0 | all five | all five | all five |
+| pan-hook 1 | continuity, motion | all five | art, continuity, mechanism, motion |
+| pan-hook 2 | continuity, motion | art, continuity, mechanism, motion | all five |
+| b6 0 | all five | art, continuity, mechanism, motion | all five |
+| b6 1 | art, delivery, mechanism, motion | art, continuity, mechanism, motion | continuity, mechanism, motion |
+| b6 2 | continuity, mechanism, motion | art, continuity, mechanism, motion | art, continuity, mechanism, motion |
+
+The cheaper critics failed more criteria on nearly every draft. Both rejected the one draft Opus accepted. A critic that rejects everything would buy more revisions than it saves, so the critic stays on Opus. The calls cost about $0.40 on Sonnet and $0.04 on Haiku.
+
+The replay prompt differs from the original: it has no neighbour stills, and attempt 3's direction has no `set`. An Opus run of the same replay (about $1) would separate the effect of the model from the effect of the prompt.
+
+The critic system prompt is 1,114 tokens. Parallel calls each wrote it to the cache, and one later call read it back, so the breakpoint works.
+
 ## Stitched draft of attempt 3
 
 `.data/m2.5/attempt3-stitched-draft.mp4` (not committed): the hook's last try, accepted b1–b2, the pinned pilot, b6's last try, and the v1 render from 851. It is 540×960 and 1173 frames.
 
 ## Next
 
-Rerun once on this project with the fixes. The pilot pin carries over, and the direction and accepted sequences are cached from here on. If the critic keeps failing near misses, calibrate it (for example, cue timing tolerance) rather than hand-accepting a sequence.
+Rerun once on this project with the fixes and prompt version 5, and compare its author output tokens with attempt 3's. The pilot pin carries over, and the direction and accepted sequences are cached from here on. If the critic keeps failing near misses, calibrate it (for example, cue timing tolerance) rather than hand-accepting a sequence.

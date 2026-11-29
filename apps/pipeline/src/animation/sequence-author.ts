@@ -10,6 +10,8 @@
 import {
   CRITIQUE_CRITERIA,
   SequenceAuthorDraft,
+  SequenceRevisionDraft,
+  applySourceEdits,
   SequenceCritique,
   SequenceDirection,
   buildSequenceManifest,
@@ -39,6 +41,7 @@ import {
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { ZodType } from "zod";
 import { WORKER_VERSION } from "@vcp/animation-worker/job";
 import { backdropColour, backdropDiffers, extractStill, frameDiffs, hex, motionSamples } from "./frame-analysis";
 import { EXAMPLE_SEQUENCE, REFERENCE_VERSION, TOOLKIT_REFERENCE } from "@vcp/animation-worker/reference";
@@ -48,7 +51,8 @@ import { TOOLKIT_VERSION } from "@vcp/renderer/motion-version";
 // 2: schema limits as descriptions, absent-pose rule, gap-covering critique frames.
 // 3: pose ranges described (and clamped), handoff joins with the neighbour's source and boundary frame, parts scoped around a pinned sequence.
 // 4: a shared set in the direction, measured backdrop at joins, extra critique frames in fast change.
-export const SEQUENCE_PROMPT_VERSION = 4;
+// 5: fixed instructions in the cached system prompt, medium author effort, revisions as edits.
+export const SEQUENCE_PROMPT_VERSION = 5;
 export const MAX_SEQUENCE_REVISIONS = 2;
 export const AUTHOR_MAX_OUTPUT_TOKENS = 64_000;
 /** Planned critique frames. With MAX_MOTION_FRAMES and two neighbour stills this stays within MAX_PROMPT_IMAGES. */
@@ -292,8 +296,44 @@ Title: ${input.title}`,
   };
 }
 
+/**
+ * Everything that is the same for every sequence of every video lives in the
+ * system prompt, which the adapter caches; per-sequence text goes in the user
+ * message after it.
+ */
 const AUTHOR_SYSTEM = `You write one Remotion sequence as a pure TSX module that draws an explanatory SVG animation for a vertical 1080x1920 video.
-You follow the module contract exactly, keep motion tied to named narration cues, and keep caption boxes clear of key geometry.`;
+You follow the module contract exactly, keep motion tied to named narration cues, and keep caption boxes clear of key geometry.
+
+Return
+- cues: bind each motion beat to a narration word by its global index i and edge (start/end), with an optional offset of -30..30 frames for anticipation or follow-through. Cue frames must land inside the sequence. Read them in the module with cueFrame(cues, name).
+- poses: the start and end pose of each object visible at that edge (design coordinates of its key geometry; width, height and scale above 0). Leave out an object that is absent at an edge. Neighbouring sequences use them to join.
+- source: the complete module (on a revision, see the revision instructions).
+- description: one sentence for editors.
+
+Set
+- The user message gives the set every sequence of the video shares; do not redesign it.
+- Draw the background exactly as the set describes, as the bottom layer, outside any camera transform, so it is identical at every join. Keep the ground and fixed props at the same size unless the whole world moves under one camera transform.
+
+Picture
+- Show the mechanism so it reads with captions hidden: a recognizable silhouette, materials distinguishable by shape and position, and framing that moves attention to the active material.
+- Motion: build up gradually, make the main action perceptibly faster, then follow through and settle. Keep one clock and stable object coordinates across the internal beat boundaries.
+- Keep key geometry and any labels out of each beat's captionBox (captions are drawn on top by the template). Prefer no text labels.
+
+Revisions
+- A revision keeps what works and fixes every finding marked revise; describe the change in revisionNotes.
+- Return edits to the previous source: each find is exact text copied from it (long enough to occur once), each replace its new text. Leave source empty. Return cues and poses in full, as they should be after the change.
+- Rewrite the whole module in source (with no edits) only when the user message asks for a rewrite.
+
+Module contract and toolkit
+${TOOLKIT_REFERENCE}
+
+Example of the module shape (a different topic; do not copy its picture):
+\`\`\`tsx
+${EXAMPLE_SEQUENCE}
+\`\`\``;
+
+/** Writing code reasons a lot; medium effort keeps most of the quality for much less output. */
+export const AUTHOR_EFFORT = "medium" as const;
 
 export interface AuthorContext {
   input: SequenceAuthoringInput;
@@ -302,6 +342,8 @@ export interface AuthorContext {
   span: SequenceSpan;
   previous?: { draft: SequenceAuthorDraft; findings: CritiqueFinding[]; diagnostics: string[] };
   handoff?: Handoff;
+  /** On a revision: edit the previous source (default), or rewrite it because these edits did not apply. */
+  rewrite?: { reason: string };
 }
 
 function handoffText(handoff: Handoff | undefined): string {
@@ -316,7 +358,7 @@ function handoffText(handoff: Handoff | undefined): string {
   return lines.join("\n");
 }
 
-export function authorPrompt({ input, direction, sequence, span, previous, handoff }: AuthorContext) {
+export function authorPrompt({ input, direction, sequence, span, previous, handoff, rewrite }: AuthorContext) {
   const byBeat = new Map(input.scenes.map((scene) => [scene.beatId, scene]));
   const beats = span.beats.map((beat) => ({
     id: beat.beatId,
@@ -328,7 +370,7 @@ export function authorPrompt({ input, direction, sequence, span, previous, hando
   const revision = previous
     ? `
 
-This is a revision. Keep what works and fix every finding marked revise. Describe the change in revisionNotes.
+This is a revision. ${rewrite ? `Your edits did not apply (${rewrite.reason}). Rewrite the whole module in source and return no edits.` : "Return edits to the previous source and leave source empty."}
 ${previous.diagnostics.length ? `Compiler/validator diagnostics from the previous source:\n${previous.diagnostics.map((d) => `- ${d}`).join("\n")}\n` : ""}${previous.findings.length ? `Critique findings (global frames; subtract ${span.startFrame} for local frames):\n${previous.findings.map((f) => `- [${f.verdict}] ${f.criterion} @${f.frame}: ${f.observed}${f.change ? ` -> ${f.change}` : ""}`).join("\n")}\n` : ""}
 Previous source:
 \`\`\`tsx
@@ -339,32 +381,13 @@ ${previous.draft.source}
     kind: "animation" as const,
     // High-effort reasoning plus a full TSX module overran 32K on the first real run.
     maxOutputTokens: AUTHOR_MAX_OUTPUT_TOKENS,
+    effort: AUTHOR_EFFORT,
     system: AUTHOR_SYSTEM,
     user: `Author sequence "${sequence.sequenceId}" covering beats ${span.beatIds.join(", ")}.
 It plays for ${span.endFrame - span.startFrame} frames at ${input.fps} fps (global frames ${span.startFrame}-${span.endFrame - 1}); local frame 0 is global frame ${span.startFrame}.
 
-Return
-- cues: bind each motion beat to a narration word by its global index i and edge (start/end), with an optional offset of -30..30 frames for anticipation or follow-through. Cue frames must land inside the sequence. Read them in the module with cueFrame(cues, name).
-- poses: the start and end pose of each object visible at that edge (design coordinates of its key geometry; width, height and scale above 0). Leave out an object that is absent at an edge. Neighbouring sequences use them to join.
-- source: the complete module.
-- description: one sentence for editors.
-
 Set (shared by every sequence; do not redesign it)
-${direction.set}
-- Draw the background exactly as the set describes, as the bottom layer, outside any camera transform, so it is identical at every join. Keep the ground and fixed props at the same size unless the whole world moves under one camera transform.
-
-Picture
-- Show the mechanism so it reads with captions hidden: a recognizable silhouette, materials distinguishable by shape and position, and framing that moves attention to the active material.
-- Motion: build up gradually, make the main action perceptibly faster, then follow through and settle. Keep one clock and stable object coordinates across the internal beat boundaries.
-- Keep key geometry and any labels out of each beat's captionBox (captions are drawn on top by the template). Prefer no text labels.
-
-Module contract and toolkit
-${TOOLKIT_REFERENCE}
-
-Example of the module shape (a different topic; do not copy its picture):
-\`\`\`tsx
-${EXAMPLE_SEQUENCE}
-\`\`\`${handoffText(handoff)}${revision}`,
+${direction.set}${handoffText(handoff)}${revision}`,
     context: {
       step: "author",
       claims: input.script.claims,
@@ -379,7 +402,18 @@ ${EXAMPLE_SEQUENCE}
   };
 }
 
-const CRITIC_SYSTEM = `You are a strict editorial reviewer of explainer animation for vertical video. You judge only what the frames show.`;
+const CRITIC_SYSTEM = `You are a strict editorial reviewer of explainer animation for vertical video. You judge only what the frames show.
+
+The images are draft frames (540x960, captions drawn by the template) from one sequence, in time order. Each is labelled with its global frame, time, beat and the cue it samples.
+They sample cue onsets, both sides of each internal beat boundary, points in between so that no long stretch goes unseen, follow-through a few frames after cues, and frames labelled "fast change" in the middle of the fastest change between other samples. Judge motion from what changes between consecutive frames; a run of samples where nothing changes is a hold, which needs a purpose.
+
+Give one finding per criterion at least (more where useful), each with the exact global frame it refers to, what you observe, the concrete change you want (empty when it passes), and pass or revise:
+- mechanism: with captions ignored, the physical steps in the plan are distinguishable in order, and each happens at its cue.
+- art: the subject reads as itself at phone size; materials stay distinguishable by shape and position; clear silhouette and depth; framing directs attention to the active material.
+- continuity: geometry, material identities and developing state carry across the beat boundaries; no blank frames, reset poses or accidental jumps. The background and the shared set stay the same, and fixed props keep their size unless the whole picture moves together.
+- motion: build-up accumulates over time, the main action is visibly faster, there is an identifiable origin, and follow-through settles; camera moves keep the point of interest.
+- delivery: captions are legible and do not cover key geometry; nothing is cropped or off-canvas that matters. The template times captions to the spoken words, which can start after a beat boundary; do not judge caption timing or wording.
+Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.`;
 
 export interface CritiqueContext {
   input: SequenceAuthoringInput;
@@ -397,16 +431,7 @@ export function critiquePrompt({ input, sequence, span, manifest, frames, previo
   return {
     kind: "animation" as const,
     system: CRITIC_SYSTEM,
-    user: `The images are draft frames (540x960, captions drawn by the template) from sequence "${sequence.sequenceId}", global frames ${span.startFrame}-${span.endFrame - 1}, in time order. Each is labelled with its global frame, time, beat and the cue it samples.
-They sample cue onsets, both sides of each internal beat boundary, points in between so that no stretch longer than ${(MAX_CRITIQUE_GAP / input.fps).toFixed(1)}s goes unseen, follow-through a few frames after cues, and frames labelled "fast change" in the middle of the fastest change between other samples. Judge motion from what changes between consecutive frames; a run of samples where nothing changes is a hold, which needs a purpose.
-
-Give one finding per criterion at least (more where useful), each with the exact global frame it refers to, what you observe, the concrete change you want (empty when it passes), and pass or revise:
-- mechanism: with captions ignored, the physical steps in the plan are distinguishable in order, and each happens at its cue.
-- art: the subject reads as itself at phone size; materials stay distinguishable by shape and position; clear silhouette and depth; framing directs attention to the active material.
-- continuity: geometry, material identities and developing state carry across the beat boundaries; no blank frames, reset poses or accidental jumps. The background and the shared set stay the same, and fixed props keep their size unless the whole picture moves together.
-- motion: build-up accumulates over time, the main action is visibly faster, there is an identifiable origin, and follow-through settles; camera moves keep the point of interest.
-- delivery: captions are legible and do not cover key geometry; nothing is cropped or off-canvas that matters. The template times captions to the spoken words, which can start after a beat boundary; do not judge caption timing or wording.
-Pass a criterion only when the frames show it. Do not ask for facts beyond the claims.${handoff?.from || handoff?.to ? `
+    user: `Review sequence "${sequence.sequenceId}", global frames ${span.startFrame}-${span.endFrame - 1}. No stretch longer than ${(MAX_CRITIQUE_GAP / input.fps).toFixed(1)}s goes unseen between samples.${handoff?.from || handoff?.to ? `
 Joins: the first image(s), labelled "accepted neighbour", are boundary frames of the accepted neighbouring sequences, not part of this draft. Under continuity, compare them with this draft's first and last frames: the same background, objects, shapes, colours and positions should carry across the join unless the plan names a cut. Judge the other criteria only on this draft's frames.` : ""}`,
     context: {
       step: "critique",
@@ -650,17 +675,35 @@ async function runAttempt(
   } else {
     await deps.guard?.("author");
     log("author", "started");
-    const prompt = authorPrompt({
+    const context: AuthorContext = {
       input, direction, sequence, span, handoff,
       previous: previous ? { draft: previous.draft, findings: previous.critique?.findings ?? [], diagnostics: previous.diagnostics } : undefined,
-    });
+    };
     const neighbourImages = await handoffImages(deps.blob, handoff);
-    draft = await timed(elapsedMs, "author", () => deps.text.generate(SequenceAuthorDraft, {
-      ...prompt,
+    const call = <T>(schema: ZodType<T>, rewrite?: { reason: string }) => deps.text.generate(schema, {
+      ...authorPrompt({ ...context, rewrite }),
       ...(neighbourImages.length ? { images: neighbourImages } : {}),
       signal: deps.signal,
       onUsage: (u) => usage.push({ ...u, step: "author", ordinal }),
-    }));
+    });
+    draft = await timed(elapsedMs, "author", async () => {
+      if (!context.previous) return call(SequenceAuthorDraft);
+      // A revision edits the previous source. Edits that do not apply get one
+      // full rewrite in the same attempt rather than a wasted revision.
+      const previousSource = context.previous.draft.source;
+      const revised = await call(SequenceRevisionDraft);
+      const { edits, ...rest } = revised;
+      if (!edits.length && revised.source) return rest;
+      try {
+        return { ...rest, source: applySourceEdits(previousSource, edits) };
+      } catch (error) {
+        log("author", "started", `edits did not apply, rewriting: ${(error as Error).message}`);
+        await deps.guard?.("author");
+        const { edits: _ignored, ...full } = await call(SequenceRevisionDraft, { reason: (error as Error).message });
+        if (!full.source) throw new Error(`Sequence ${sequence.sequenceId}: the rewrite returned no source`);
+        return full;
+      }
+    });
     await writeJson(deps.blob, draftKey, { inputDigest, draft, usage: [...usage] });
     log("author", "done");
   }
