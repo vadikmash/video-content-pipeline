@@ -76,6 +76,10 @@ describe("dedupeKey", () => {
     expect(dedupeKey({ title: "a", sourceUrl: "https://EN.wikipedia.org/wiki/X?utm_source=y#frag" })).toBe(
       dedupeKey({ title: "b", sourceUrl: "https://en.wikipedia.org/wiki/X/" }),
     );
+    expect(dedupeKey({ title: "a", sourceUrl: "https://x.org/p?B=1&a=2" })).toBe(
+      dedupeKey({ title: "a", sourceUrl: "https://x.org/p?a=2&B=1" }),
+    );
+    expect(dedupeKey({ title: "a", sourceUrl: "https://x.org/p?B=1&a=2" })).toBe("url:x.org/p?B=1&a=2");
     // Case and identifying query parameters distinguish pages.
     expect(dedupeKey({ title: "a", sourceUrl: "https://en.wikipedia.org/wiki/Red_Dwarf" })).not.toBe(
       dedupeKey({ title: "a", sourceUrl: "https://en.wikipedia.org/wiki/Red_dwarf" }),

@@ -70,14 +70,18 @@ export function feedPath(date: string): string {
   return `${String(y).padStart(4, "0")}/${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}`;
 }
 
+function codePoint(n: number): string | undefined {
+  return Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : undefined;
+}
+
 function decodeEntities(value: string): string {
   return value
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (m, n: string) => codePoint(Number(n)) ?? m)
+    .replace(/&#x([0-9a-f]+);/gi, (m, n: string) => codePoint(parseInt(n, 16)) ?? m)
     .replace(/&amp;/g, "&");
 }
 
@@ -234,7 +238,9 @@ export function create(ctx: ProviderContext): IdeaSource {
         throw new Deferred(manifest.id, wait, "Wikimedia rate limit reached");
       }
       if (!response.ok) throw new ProviderError(`Wikimedia featured feed failed (HTTP ${response.status})`, response.status);
-      const feed = FeaturedFeed.parse(await response.json());
+      const parsed = FeaturedFeed.safeParse(await response.json().catch(() => undefined));
+      if (!parsed.success) throw new ProviderError("Wikimedia featured feed had an unexpected shape", 502);
+      const feed = parsed.data;
 
       const dyk = options.feeds.includes("dyk") ? dykIdeas(feed, date) : [];
       const otd = options.feeds.includes("onthisday") ? onThisDayIdeas(feed, date, options.lang) : [];

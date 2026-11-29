@@ -217,7 +217,13 @@ export const onIdeasDiscover = inngest.createFunction(
   async ({ event, step }) => {
     const limit = event?.data && "limit" in event.data ? event.data.limit : undefined;
     // Same error mapping as stages: a 4xx ProviderError fails at once, a 429 waits.
-    return step.run("discover", () => discoverIdeasStep(limit).catch(mapError));
+    return step.run("discover", () =>
+      discoverIdeasStep(limit).catch(async (err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        await logEvent(null, "ideas.discover_failed", { error: message, via: event?.name ?? "cron" });
+        return mapError(err);
+      }),
+    );
   },
 );
 

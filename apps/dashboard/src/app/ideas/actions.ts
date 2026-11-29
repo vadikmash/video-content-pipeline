@@ -60,7 +60,7 @@ export async function discoverIdeas(): Promise<void> {
           ? err.message
           : String(err);
     await logEvent(null, "ideas.discover_failed", { providerId: binding?.providerId, error: message, via: "dashboard" });
-    redirect(`/ideas?sourceError=${encodeURIComponent(message.slice(0, 300))}`);
+    redirect(`/ideas?sourceError=${encodeURIComponent(Array.from(message).slice(0, 300).join(""))}`);
   }
   await logEvent(null, "ideas.discovered", {
     providerId: result.providerId,

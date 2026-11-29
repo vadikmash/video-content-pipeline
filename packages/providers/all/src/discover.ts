@@ -51,7 +51,7 @@ function normaliseUrl(value: string): string {
   } catch {
     // keep the encoded path
   }
-  const params = [...url.searchParams].filter(([k]) => !TRACKING_PARAM.test(k)).sort(([a], [b]) => a.localeCompare(b));
+  const params = [...url.searchParams].filter(([k]) => !TRACKING_PARAM.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)); // code-point order: stable across locales
   const query = params.length ? `?${new URLSearchParams(params)}` : "";
   return `${url.hostname.toLowerCase().replace(/^www\./, "")}${path.replace(/\/+$/, "")}${query}`;
 }

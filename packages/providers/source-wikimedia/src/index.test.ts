@@ -82,6 +82,11 @@ describe("source-wikimedia", () => {
     expect(ideas.every((i) => /^\d{4}: /.test(i.title))).toBe(true);
   });
 
+  it("reports an unexpected feed shape as a ProviderError", async () => {
+    stubFetch({ dyk: "nope" });
+    await expect(source().discover({})).rejects.toMatchObject({ name: "ProviderError", message: expect.stringContaining("unexpected shape") });
+  });
+
   it("throws ProviderError with the status so a 4xx is not retried", async () => {
     stubFetch({ title: "Not found" }, 404);
     await expect(source().discover({})).rejects.toMatchObject({ name: "ProviderError", status: 404 });
