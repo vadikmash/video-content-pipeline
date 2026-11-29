@@ -15,6 +15,13 @@
       "when": 1795712171224,
       "tag": "0001_typical_human_robot",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795996175704,
+      "tag": "0002_channel_profiles",
+      "breakpoints": true
     }
   ]
 }

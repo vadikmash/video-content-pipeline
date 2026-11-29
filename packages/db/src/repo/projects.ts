@@ -15,6 +15,7 @@ export function toProject(r: Row): Project {
     dryRun: r.dryRun,
     visualMode: r.visualMode,
     runId: r.runId ?? undefined,
+    channelId: r.channelId ?? undefined,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   });
