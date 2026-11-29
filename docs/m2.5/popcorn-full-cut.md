@@ -18,6 +18,10 @@ Slice 4 runs the whole Fully animated cut through the product entry points, reus
 | 2 | `ba4094bd` | b1–b2 accepted. b6 was rejected: it redrew the pilot's puff and hull in its own way, so the join read as a swap. The hook failed to compile twice on an undescribed pose limit. | ≈$5.34 |
 | 3 | `9721df57` | `kernel-anatomy` (b1–b2) accepted. b6 was rejected on small timing issues: shards started 6 frames after their cue, a 0.37 s hold, and a heat bar that changed size by itself. The hook was not accepted. b7–outro never started. | ≈$5.31 |
 
+| 4 | `111c21bd` | Prompt version 5. `kernel-anatomy` was rejected on art only: the solid kernel still read as a balloon after three tries. The rejection stopped b6 mid-revision, and the hook and b7–outro never started. Every revision applied its edits. | ≈$2.25 |
+
+Attempt 4 per call: first-try author output was 9.2k and 15.2k tokens, against 14.9k and 19.8k in attempt 3. Revision author output was 3.0k–8.3k, against 13.2k–23.7k. A revision with its critique now costs about $0.25–0.35, against about $0.60. The outcome event counted 7 calls; the stopped b6 calls (5 finished, 1 aborted) are missing from it.
+
 The fixes for attempts 1 and 2 are commits a7ee43b, 47d1062 and acc755d (scoped split-offs, described and clamped pose ranges, neighbour source and boundary stills).
 
 ## Pipeline causes found in attempt 3, and their fixes
