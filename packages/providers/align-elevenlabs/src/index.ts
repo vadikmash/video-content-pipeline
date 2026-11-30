@@ -1,5 +1,5 @@
 import { defineManifest, type Aligner, type ProviderContext, ProviderError } from "@vcp/core";
-import { wordsFromAlignment } from "@vcp/provider-tts-elevenlabs";
+import { elevenLabsUnits, wordsFromAlignment } from "@vcp/provider-tts-elevenlabs";
 
 export const manifest = defineManifest({
   id: "align-elevenlabs",
@@ -41,6 +41,12 @@ export function create(ctx: ProviderContext): Aligner {
         const message = typeof detail === "string" ? detail : (detail?.message ?? res.statusText);
         throw new ProviderError(`align-elevenlabs: ${res.status} ${message}`, res.status);
       }
+      ctx.usage?.({
+        port: "Aligner",
+        provider: manifest.id,
+        requestId: res.headers.get("request-id") ?? undefined,
+        units: elevenLabsUnits(res.headers, text.length),
+      });
       const timed = (body.words ?? [])
         .filter((word) => typeof word.text === "string")
         .map((word) => ({ text: word.text ?? "", start: word.start ?? 0, end: word.end ?? word.start ?? 0 }));

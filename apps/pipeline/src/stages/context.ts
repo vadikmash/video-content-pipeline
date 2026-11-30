@@ -9,6 +9,7 @@ import {
   type StageName,
 } from "@vcp/core";
 import type { Store } from "../store/types";
+import { UsageMeter } from "./meter";
 
 export interface StageCtx {
   project: Project;
@@ -17,6 +18,8 @@ export interface StageCtx {
   ports: ResolvedPorts;
   store: Store;
   registry: ProviderRegistry;
+  /** Records the stage's paid provider calls in the cost ledger. */
+  meter: UsageMeter;
 }
 
 export interface StageResult {
@@ -61,15 +64,20 @@ export function applyDryRun(config: PipelineConfig, registry: ProviderRegistry):
   return { ...config, ports };
 }
 
-export async function loadStageCtx(projectId: string, store: Store, registry: ProviderRegistry): Promise<StageCtx> {
+/**
+ * Resolve the project's ports for one stage. Paid calls made through them are
+ * costed under `stage`; call `ctx.meter.flush()` when the work is done.
+ */
+export async function loadStageCtx(projectId: string, store: Store, registry: ProviderRegistry, stage: string): Promise<StageCtx> {
   const project = await store.getProject(projectId);
   if (!project) throw new StageError(`project ${projectId} not found`, false);
   const idea = await store.getIdea(project.ideaId);
   if (!idea) throw new StageError(`idea ${project.ideaId} not found`, false);
   let config = await store.loadPipelineConfig(projectId);
   if (project.dryRun) config = applyDryRun(config, registry);
-  const ports = registry.resolveAll(config);
-  return { project, idea, config, ports, store, registry };
+  const meter = new UsageMeter(store, projectId, stage);
+  const ports = registry.resolveAll(config, meter.report);
+  return { project, idea, config, ports, store, registry, meter };
 }
 
 /** True when the provider bound to `port` is a fake (dry runs, tests, or keys not configured). */

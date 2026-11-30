@@ -48,3 +48,8 @@ export function relativeTime(iso: string, now = Date.now()): string {
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
 }
+
+/** USD with enough digits for sub-cent provider calls: `$0.0131`, `$1.24`. */
+export function formatUsd(usd: number): string {
+  return `$${usd.toFixed(Math.abs(usd) < 1 ? 4 : 2)}`;
+}

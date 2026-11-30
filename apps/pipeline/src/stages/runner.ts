@@ -34,7 +34,7 @@ export async function runStage<I>(
   meta: RunMeta = {},
 ): Promise<RunOutcome> {
   const { store } = deps;
-  const ctx = await loadStageCtx(projectId, store, deps.registry);
+  const ctx = await loadStageCtx(projectId, store, deps.registry, def.name);
   if (ctx.project.status === "rejected") throw new StageError(`project ${projectId} was rejected`, false);
 
   const input = await def.input(ctx);
@@ -66,6 +66,8 @@ export async function runStage<I>(
     const message = err instanceof Error ? err.message : String(err);
     await store.upsertStage(projectId, def.name, { status: "failed", finishedAt: new Date(), error: message });
     throw err;
+  } finally {
+    await ctx.meter.flush();
   }
 }
 

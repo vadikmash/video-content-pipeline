@@ -1,5 +1,6 @@
 import {
   defineManifest,
+  meterPrompt,
   parseWithOneRetry,
   promptText,
   strictJsonSchema,
@@ -45,8 +46,9 @@ export function create(ctx: ProviderContext): TextModel {
   return {
     id: manifest.id,
     capabilities: { images: supportsImages(model), model },
-    async generate(schema, prompt) {
+    async generate(schema, original) {
       if (!apiKey) throw new ProviderError("llm-openai: OPENAI_API_KEY is not set", undefined, false);
+      const prompt = meterPrompt(original, ctx.usage, { inputIncludesCacheReads: true });
       validatePromptImages(manifest.id, prompt.images, supportsImages(model));
       const jsonSchema = strictJsonSchema(schema);
       const { system, user } = promptText(prompt);

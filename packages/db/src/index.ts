@@ -9,4 +9,5 @@ export * from "./repo/events";
 export * from "./repo/quota";
 export * from "./repo/video-review";
 export * from "./repo/channels";
+export * from "./repo/costs";
 export { DEFAULT_PORT_BINDINGS } from "./defaults";
