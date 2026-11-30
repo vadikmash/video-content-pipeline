@@ -435,8 +435,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           >
             {rail}
           </Panel>
-          <CostPanel cost={cost} />
           {order.map((k) => panels[k]())}
+          <CostPanel cost={cost} />
         </div>
       </div>
     </>
@@ -808,7 +808,7 @@ function AnimationPanel({ progress, running }: { progress: AnimationProgress; ru
 function CostPanel({ cost }: { cost: ProjectCost }) {
   const meta = cost.calls ? `${formatUsd(cost.totalUsd)}${cost.unpriced ? " + unpriced" : ""}` : "no paid calls";
   return (
-    <Panel title="Cost" meta={meta} className="vcp-detail-rail--narrow">
+    <Panel title="Cost" meta={meta}>
       {cost.calls ? (
         <MetaList
           items={cost.byStage.map((s) => ({
