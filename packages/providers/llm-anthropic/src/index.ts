@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import {
   ProviderError,
   defineManifest,
+  meterPrompt,
   parseWithOneRetry,
   promptText,
   strictJsonSchema,
@@ -37,8 +38,9 @@ export function create(ctx: ProviderContext): TextModel {
   return {
     id: manifest.id,
     capabilities: { images: supportsImages(model), model },
-    async generate(schema, prompt) {
+    async generate(schema, original) {
       if (!apiKey) throw new ProviderError("ANTHROPIC_API_KEY is not set", undefined, false);
+      const prompt = meterPrompt(original, ctx.usage, { inputIncludesCacheReads: false });
       validatePromptImages(manifest.id, prompt.images, supportsImages(model));
       client ??= new Anthropic({ apiKey });
       const jsonSchema = strictJsonSchema(schema);

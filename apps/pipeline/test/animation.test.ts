@@ -35,7 +35,7 @@ describe("fully animated production", () => {
     for (const stage of WORK_STAGES.slice(0, 4)) await runStage(stage, world.project.id, world.deps);
     const narration = (await world.store.latestNarration(world.project.id))!;
     const script = (await world.store.latestScript(world.project.id))!;
-    const ctx = await loadStageCtx(world.project.id, world.store, world.registry);
+    const ctx = await loadStageCtx(world.project.id, world.store, world.registry, "storyboard");
     const generate = vi.spyOn(ctx.ports.TextModel, "generate");
     const timings = beatTimings(script, narration.words);
     const owner = { attemptId: storyboardAttemptId(narration.id), assertOwner: async () => {} };
@@ -56,7 +56,7 @@ describe("fully animated production", () => {
   it("fails the stage with the rejected sequence and keeps no storyboard", async () => {
     await world.store.updateProject(world.project.id, { visualMode: "animated" });
     for (const stage of WORK_STAGES.slice(0, 3)) await runStage(stage, world.project.id, world.deps);
-    const ctx = await loadStageCtx(world.project.id, world.store, world.registry);
+    const ctx = await loadStageCtx(world.project.id, world.store, world.registry, "storyboard");
     const real = ctx.ports.TextModel.generate.bind(ctx.ports.TextModel);
     vi.spyOn(ctx.ports.TextModel, "generate").mockImplementation(async (schema, prompt) => {
       const out = await real(schema, prompt);

@@ -4,6 +4,7 @@ import {
   type Asset,
   type Brief,
   type ChannelProfile,
+  type CostRecord,
   type Idea,
   type Narration,
   type NewIdea,
@@ -31,6 +32,7 @@ export class MemoryStore implements Store {
   uploads: Upload[] = [];
   channels = new Map<string, ChannelProfile>();
   events: { projectId: string | null; type: string; payload: Record<string, unknown> }[] = [];
+  costs: CostRecord[] = [];
 
   constructor(private readonly config: PipelineConfig) {}
 
@@ -201,5 +203,9 @@ export class MemoryStore implements Store {
 
   async logEvent(projectId: string | null, type: string, payload: Record<string, unknown> = {}) {
     this.events.push({ projectId, type, payload });
+  }
+
+  async insertCosts(records: CostRecord[]) {
+    this.costs.push(...records);
   }
 }

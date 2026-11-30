@@ -59,6 +59,13 @@ export function create(ctx: ProviderContext): Speech {
         normalized_alignment?: Alignment;
       };
       if (!res.ok) throw new ProviderError(`tts-elevenlabs: ${res.status} ${detailMessage(body.detail) || res.statusText}`, res.status);
+      ctx.usage?.({
+        port: "Speech",
+        provider: manifest.id,
+        model: modelId,
+        requestId: res.headers.get("request-id") ?? undefined,
+        units: elevenLabsUnits(res.headers, text.length),
+      });
       if (!body.audio_base64) throw new Error("tts-elevenlabs: response had no audio");
       const audio = Uint8Array.from(Buffer.from(body.audio_base64, "base64"));
       const words = timingsFor(text, body.alignment, body.normalized_alignment);
@@ -125,4 +132,10 @@ function numberOpt(value: unknown): number | undefined {
 
 function stringOpt(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** ElevenLabs bills credits, reported per request in the `character-cost` header. */
+export function elevenLabsUnits(headers: Headers, characters: number): { credits?: number; characters: number } {
+  const credits = Number(headers.get("character-cost"));
+  return headers.has("character-cost") && Number.isFinite(credits) ? { credits, characters } : { characters };
 }

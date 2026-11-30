@@ -45,4 +45,6 @@ export const dbStore: Store = {
   getChannel: db.getChannel,
 
   logEvent: db.logEvent,
+
+  insertCosts: db.insertCosts,
 };

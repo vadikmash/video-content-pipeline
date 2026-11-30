@@ -13,7 +13,7 @@ export async function confirmRelease(
   uploadId: string,
   deps: { store: Store; registry: ProviderRegistry },
 ): Promise<Upload["status"] | "missing"> {
-  const ctx = await loadStageCtx(projectId, deps.store, deps.registry);
+  const ctx = await loadStageCtx(projectId, deps.store, deps.registry, "publish");
   const up = await deps.store.getUpload(uploadId);
   if (!up || up.projectId !== projectId) return "missing";
   if (up.status !== "scheduled") return up.status;

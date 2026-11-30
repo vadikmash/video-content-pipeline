@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ProviderManifest } from "./manifest";
 import type { BlobStore, PortMap, PortName } from "./ports";
+import type { UsageSink } from "./usage";
 import { PORT_NAMES } from "./ports";
 import { DEFAULT_GATE_MODES, GATES, type GateMode, type GateName } from "./stages";
 
@@ -39,6 +40,8 @@ export interface ProviderContext {
   env: Record<string, string | undefined>;
   /** Present for every port except BlobStore itself. */
   blob: BlobStore;
+  /** Paid adapters report each billed call here; absent outside a metered stage. */
+  usage?: UsageSink;
 }
 
 export type ProviderFactory<P extends PortName> = (ctx: ProviderContext) => PortMap[P];
@@ -77,10 +80,10 @@ export class ProviderRegistry {
   }
 
   /** Instantiate the provider bound to `port` in `config`. */
-  resolve<P extends PortName>(port: P, config: PipelineConfig, blob?: BlobStore): PortMap[P] {
+  resolve<P extends PortName>(port: P, config: PipelineConfig, blob?: BlobStore, usage?: UsageSink): PortMap[P] {
     const binding = config.ports[port];
     if (!binding) throw new Error(`pipeline config has no binding for port ${port}`);
-    return this.instantiate(port, binding.providerId, binding.options, blob);
+    return this.instantiate(port, binding.providerId, binding.options, blob, usage);
   }
 
   instantiate<P extends PortName>(
@@ -88,6 +91,7 @@ export class ProviderRegistry {
     providerId: string,
     options: Record<string, unknown> = {},
     blob?: BlobStore,
+    usage?: UsageSink,
   ): PortMap[P] {
     const entry = this.entries.get(providerId);
     if (!entry || entry.manifest.port !== port) throw new ProviderNotFound(port, providerId);
@@ -96,18 +100,19 @@ export class ProviderRegistry {
       env: process.env,
       // BlobStore is bootstrapped first and does not get a blob of its own.
       blob: blob ?? (undefined as unknown as BlobStore),
+      usage,
     };
     return (entry as ProviderEntry<P>).create(ctx);
   }
 
-  /** Resolve every port in one go. BlobStore is created first and handed to the others. */
-  resolveAll(config: PipelineConfig): ResolvedPorts {
+  /** Resolve every port in one go. BlobStore is created first and handed to the others, as is `usage`. */
+  resolveAll(config: PipelineConfig, usage?: UsageSink): ResolvedPorts {
     const blob = this.resolve("BlobStore", config);
     const out: Partial<ResolvedPorts> = { BlobStore: blob };
     for (const port of PORT_NAMES) {
       if (port === "BlobStore") continue;
       if (!config.ports[port]) continue;
-      (out as Record<string, unknown>)[port] = this.resolve(port, config, blob);
+      (out as Record<string, unknown>)[port] = this.resolve(port, config, blob, usage);
     }
     return out as ResolvedPorts;
   }

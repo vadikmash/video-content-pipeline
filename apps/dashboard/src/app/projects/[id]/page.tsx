@@ -1,4 +1,4 @@
-import { formatInZone, isGate, type Asset, type ChannelProfile, type Brief, type Narration, type Render, type Scene, type Script, type StageName, type Storyboard, type Upload } from "@vcp/core";
+import { formatInZone, isGate, type Asset, type ProjectCost, type ChannelProfile, type Brief, type Narration, type Render, type Scene, type Script, type StageName, type Storyboard, type Upload } from "@vcp/core";
 import {
   getAssets,
   getIdea,
@@ -14,6 +14,7 @@ import {
   listStages,
   listUploads,
   loadPipelineConfig,
+  projectCost,
 } from "@vcp/db";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
@@ -22,7 +23,7 @@ import { ScriptEditor } from "@/components/ScriptEditor";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field, Input, Select } from "@/components/ui/Field";
-import { absoluteTime, hostOf, mediaTime } from "@/components/ui/format";
+import { absoluteTime, formatUsd, hostOf, mediaTime } from "@/components/ui/format";
 import { GateBanner, type GateName } from "@/components/ui/GateBanner";
 import { Icon } from "@/components/ui/Icon";
 import { LiveIndicator } from "@/components/ui/LiveIndicator";
@@ -89,7 +90,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const project = await getProject(id);
   if (!project) notFound();
 
-  const [idea, stageRows, brief, script, narration, storyboard, render, latest, events, channels, allUploads, current, config] = await Promise.all([
+  const [idea, stageRows, brief, script, narration, storyboard, render, latest, events, channels, allUploads, current, config, cost] = await Promise.all([
     getIdea(project.ideaId),
     listStages(id),
     latestBrief(id),
@@ -103,6 +104,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     listUploads(id),
     currentUploadFor(id, project.channelId),
     loadPipelineConfig(id),
+    projectCost(id),
   ]);
   const animation = animationProgress(events);
   // The upload for the saved destination; otherwise the newest one, so history stays visible.
@@ -434,6 +436,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             {rail}
           </Panel>
           {order.map((k) => panels[k]())}
+          <CostPanel cost={cost} />
         </div>
       </div>
     </>
@@ -797,6 +800,25 @@ function AnimationPanel({ progress, running }: { progress: AnimationProgress; ru
         </table>
         </div>
       ) : <p className="vcp-faint">Planning sequences…</p>}
+    </Panel>
+  );
+}
+
+/** Provider spend recorded in the cost ledger, by the stage that made the calls. */
+function CostPanel({ cost }: { cost: ProjectCost }) {
+  const meta = cost.calls ? `${formatUsd(cost.totalUsd)}${cost.unpriced ? " + unpriced" : ""}` : "no paid calls";
+  return (
+    <Panel title="Cost" meta={meta}>
+      {cost.calls ? (
+        <MetaList
+          items={cost.byStage.map((s) => ({
+            label: s.stage,
+            value: `${formatUsd(s.costUsd)} · ${s.calls} ${s.calls === 1 ? "call" : "calls"}${s.unpriced ? ` (${s.unpriced} unpriced)` : ""}`,
+          }))}
+        />
+      ) : (
+        <p className="vcp-muted">Paid provider calls appear here with their estimated cost.</p>
+      )}
     </Panel>
   );
 }

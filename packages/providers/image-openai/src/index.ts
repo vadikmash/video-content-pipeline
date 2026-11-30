@@ -1,8 +1,31 @@
-import { ProviderError, defineManifest, inputHash, newId, nowIso, type ImageGen, type ProviderContext } from "@vcp/core";
+import { ProviderError, defineManifest, inputHash, newId, nowIso, type ImageGen, type ProviderContext, type UsageUnits } from "@vcp/core";
 import { Deferred, limits, parseRetryAfter } from "@vcp/limits";
 import { z } from "zod";
 
 const responseSchema = z.object({ data: z.array(z.object({ b64_json: z.string().min(1) })).min(1) });
+const count = z.number().nonnegative().optional();
+const usageSchema = z.object({
+  usage: z.object({
+    input_tokens: count,
+    output_tokens: count,
+    input_tokens_details: z.object({ text_tokens: count, image_tokens: count }).partial().optional(),
+    output_tokens_details: z.object({ text_tokens: count, image_tokens: count }).partial().optional(),
+  }),
+});
+
+/**
+ * Billed units from an Images API response. Input splits into text and image tokens;
+ * output is all image tokens unless the response itemises it.
+ */
+export function imageUsageUnits(payload: unknown): UsageUnits | undefined {
+  const parsed = usageSchema.safeParse(payload);
+  if (!parsed.success) return undefined;
+  const u = parsed.data.usage;
+  const imageIn = u.input_tokens_details?.image_tokens ?? 0;
+  const textIn = u.input_tokens_details?.text_tokens ?? Math.max(0, (u.input_tokens ?? 0) - imageIn);
+  const imageOut = u.output_tokens_details?.image_tokens ?? u.output_tokens ?? 0;
+  return { textInputTokens: textIn, imageInputTokens: imageIn, imageOutputTokens: imageOut };
+}
 const errorSchema = z.object({ error: z.object({ code: z.string().nullish(), message: z.string().optional() }) });
 
 export const manifest = defineManifest({
@@ -82,6 +105,10 @@ export function create(ctx: ProviderContext): ImageGen {
             throw new Deferred(manifest.id, wait, "GPT Image rate limit reached");
           }
           throw new ProviderError(`GPT Image HTTP ${response.status}: ${error?.message ?? response.statusText}`, response.status);
+        }
+        const units = imageUsageUnits(payload);
+        if (units) {
+          ctx.usage?.({ port: "ImageGen", provider: manifest.id, model, requestId: response.headers.get("x-request-id") ?? undefined, units });
         }
         const result = responseSchema.safeParse(payload);
         const image = result.success ? result.data.data[0]?.b64_json : undefined;

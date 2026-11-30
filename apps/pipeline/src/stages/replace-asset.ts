@@ -10,7 +10,7 @@ export async function replaceReviewedAsset(input: EventData<"asset.replace">): P
   const { projectId, renderId, requestId, beatId, visual } = input;
   const gate = await dbStore.getStage(projectId, "approve-video");
   if (gate?.status !== "running" || gate.artifactId !== requestId) return;
-  const ctx = await loadStageCtx(projectId, dbStore, registry);
+  const ctx = await loadStageCtx(projectId, dbStore, registry, "assets");
   if (ctx.project.status !== "waiting" || ctx.project.currentStage !== "approve-video") return;
   const previousRender = await getRender(renderId);
   const previous = previousRender?.projectId === projectId ? await getStoryboard(previousRender.storyboardId) : undefined;

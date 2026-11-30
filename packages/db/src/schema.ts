@@ -1,5 +1,7 @@
 import type {
   Attribution,
+  UsageUnit,
+  UsageUnits,
   Beat,
   BlobRef,
   Claim,
@@ -11,6 +13,7 @@ import type {
 } from "@vcp/core";
 import {
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -305,4 +308,28 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("events_project_idx").on(t.projectId)],
+);
+
+/**
+ * One row per paid provider call. `cost_usd` is computed when the call is recorded,
+ * from the code price table at `price_version`, with the rates used in `unit_prices`;
+ * null means no price was known. Never recomputed, so old rows keep their figures.
+ */
+export const providerCosts = pgTable(
+  "provider_costs",
+  {
+    id: serial("id").primaryKey(),
+    projectId: text("project_id").references(() => projects.id),
+    stage: text("stage").notNull(),
+    port: text("port").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model"),
+    requestId: text("request_id"),
+    units: jsonb("units").$type<UsageUnits>().notNull(),
+    unitPrices: jsonb("unit_prices").$type<Partial<Record<UsageUnit, number>>>().notNull().default({}),
+    priceVersion: text("price_version").notNull(),
+    costUsd: doublePrecision("cost_usd"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("provider_costs_project_idx").on(t.projectId)],
 );

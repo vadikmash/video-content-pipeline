@@ -21,7 +21,7 @@ export async function animateReviewedVideo({
 }: EventData<"video.animate">): Promise<void> {
   const gate = await dbStore.getStage(projectId, "approve-video");
   if (gate?.status !== "running" || gate.artifactId !== requestId) return;
-  const ctx = await loadStageCtx(projectId, dbStore, registry);
+  const ctx = await loadStageCtx(projectId, dbStore, registry, "animation");
   const previousRender = await getRender(renderId);
   const previous =
     previousRender?.projectId === projectId

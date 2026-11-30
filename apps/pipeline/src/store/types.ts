@@ -1,6 +1,7 @@
 import type {
   Asset,
   ChannelProfile,
+  CostRecord,
   Brief,
   Idea,
   IdeaStatus,
@@ -83,4 +84,7 @@ export interface Store {
   getChannel(channelId: string): Promise<ChannelProfile | undefined>;
 
   logEvent(projectId: string | null, type: string, payload?: Record<string, unknown>): Promise<void>;
+
+  /** Append priced provider calls to the cost ledger. */
+  insertCosts(records: CostRecord[]): Promise<void>;
 }

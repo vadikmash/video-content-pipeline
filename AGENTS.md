@@ -19,6 +19,8 @@ The main checkout usually has `pnpm dev` up on :3000, :3001 and :8288. A worktre
 
 ## Gotchas
 
+- Cost ledger: paid adapters report each billed call through `ProviderContext.usage` (TextModels via `meterPrompt`), and `runStage` writes it to `provider_costs` under the stage. Prices live in `packages/core/src/pricing.ts`; bump `PRICE_VERSION` when a rate changes. A new paid provider needs both a `usage` report and a `PRICES` entry, or its calls show as unpriced on the project page. ElevenLabs' $/credit is `ELEVENLABS_USD_PER_CREDIT`.
+
 - `pnpm providers:bind` overwrites the global port bindings in the database it points at. Run it after changing `LLM_PROVIDER` or keys.
 - Provider HTTP failures throw `ProviderError` (`packages/core/src/errors.ts`). A 4xx other than 408 or 429 is permanent, and the Inngest wrapper fails the stage on attempt 1. Keep new providers on `ProviderError` so a bad key or a missing scope doesn't burn retries.
 - YouTube: publish and schedule call `videos.update`, which needs the full `youtube` OAuth scope. `youtube.upload` alone uploads fine and then fails at the Publish gate with a 403. `videos.update` also replaces the whole `status` object, so `setPrivacy` reads the current status and merges into it; otherwise `embeddable` and `publicStatsViewable` get reset. The OAuth app must be **In production**, because Testing-mode refresh tokens expire after 7 days.
